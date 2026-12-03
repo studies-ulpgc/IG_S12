@@ -51,6 +51,10 @@ export const worldGroup = new THREE.Group();
 
 const clock = new THREE.Clock();
 let cameraMode = 1;
+let pipCamera = null;
+let pipRenderer = null;
+let pipMode = 0; // 0 = Oculto, 1 = Cenital, 2 = Desde la Bola
+let pipRotated = false;
 let cenitalVertical = false;
 let wasMoving = false;
 let keysPressed = {};
@@ -146,6 +150,15 @@ async function init() {
   camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.01, 100);
   camera.position.set(-6, 3.2, 0);
   initAudioSystem(camera);
+
+  pipCamera = new THREE.PerspectiveCamera(45, 16 / 10, 0.01, 100);
+
+  pipRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+  pipRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const pipFrameEl = document.getElementById("pip-frame");
+  if (pipFrameEl) {
+    pipFrameEl.appendChild(pipRenderer.domElement);
+  }
 
   // alpha: true es indispensable para ver la cámara real en AR
   renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -859,6 +872,26 @@ function setupControls() {
       restartMatch("practice");
     }
   });
+
+  document.getElementById("btn-pip-mode")?.addEventListener("click", () => {
+    pipMode = (pipMode + 1) % 3;
+    const btn = document.getElementById("btn-pip-mode");
+    const rotBtn = document.getElementById("btn-pip-rot");
+    if (btn) {
+      btn.textContent = pipMode === 0 ? "👁️ PiP: Off" : pipMode === 1 ? "👁️ PiP: Cenital" : "👁️ PiP: Bola";
+      btn.classList.toggle("active", pipMode !== 0);
+    }
+    if (rotBtn) {
+      rotBtn.classList.toggle("hidden", pipMode !== 1);
+    }
+    if (pipMode === 0) {
+      document.getElementById("pip-frame")?.classList.add("hidden");
+    }
+  });
+
+  document.getElementById("btn-pip-rot")?.addEventListener("click", () => {
+    pipRotated = !pipRotated;
+  });
 }
 
 function areAllBallsStopped() {
@@ -1012,6 +1045,98 @@ function respawnCueBallIfPocketed() {
   body.activate();
 }
 
+function renderPipView() {
+  const frameEl = document.getElementById("pip-frame");
+  const labelEl = document.getElementById("pip-label");
+
+  const shouldShow =
+    pipMode !== 0 &&
+    !isStartModalOpen() &&
+    !isPaused &&
+    (!isARSession || arPlaced);
+
+  if (!shouldShow || !pipCamera || !pipRenderer) {
+    frameEl?.classList.add("hidden");
+    return;
+  }
+
+  frameEl?.classList.remove("hidden");
+  if (labelEl) {
+    labelEl.textContent = pipMode === 1 ? "Vista Cenital" : "Vista Bola Blanca";
+  }
+
+  const winW = window.innerWidth;
+  const winH = window.innerHeight;
+  const isPortrait = winH > winW;
+
+  // Proporción fija 16:10 (o 10:16 si está rotada)
+  const aspect = pipMode === 1 && pipRotated ? 10 / 16 : 16 / 10;
+  const pipW = Math.round(isPortrait ? Math.min(winW * 0.44, 185) : Math.min(winW * 0.25, 290));
+  const pipH = Math.round(pipW / aspect);
+
+  // Debajo de la barra de acciones superior para que no tape ningún botón
+  const marginLeft = 12;
+  const marginTop = isPortrait ? 104 : 84;
+
+  if (frameEl) {
+    frameEl.style.left = `${marginLeft}px`;
+    frameEl.style.top = `${marginTop}px`;
+    frameEl.style.width = `${pipW}px`;
+    frameEl.style.height = `${pipH}px`;
+  }
+
+  // Ajustamos tamaño del renderer secundario solo si ha cambiado
+  const currentSize = pipRenderer.getSize(new THREE.Vector2());
+  if (currentSize.x !== pipW || currentSize.y !== pipH) {
+    pipRenderer.setSize(pipW, pipH, false);
+  }
+
+  worldGroup.updateMatrixWorld(true);
+  pipCamera.aspect = pipW / pipH;
+  pipCamera.updateProjectionMatrix();
+
+  if (pipMode === 1) {
+    const fovRad = THREE.MathUtils.degToRad(pipCamera.fov);
+    const tableSpanX = pipRotated ? TABLE_DEPTH + 1.4 : TABLE_WIDTH + 1.6;
+    const tableSpanZ = pipRotated ? TABLE_WIDTH + 1.6 : TABLE_DEPTH + 1.4;
+
+    const distV = (tableSpanZ / 2) / Math.tan(fovRad / 2);
+    const distH = (tableSpanX / 2) / (Math.tan(fovRad / 2) * pipCamera.aspect);
+    const localHeight = Math.max(distV, distH);
+
+    const localCamPos = new THREE.Vector3(0, localHeight, 0);
+    const localLookAt = new THREE.Vector3(0, 0, 0);
+    const localUp = pipRotated ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, -1);
+
+    pipCamera.position.copy(localCamPos).applyMatrix4(worldGroup.matrixWorld);
+    const worldLookAt = localLookAt.clone().applyMatrix4(worldGroup.matrixWorld);
+    const worldUp = localUp.clone().transformDirection(worldGroup.matrixWorld);
+
+    pipCamera.up.copy(worldUp);
+    pipCamera.lookAt(worldLookAt);
+  } else if (pipMode === 2 && cueBall) {
+    pipCamera.up.set(0, 1, 0);
+    const backDist = 1.65;
+    const localCamPos = new THREE.Vector3(
+      cueBall.position.x - Math.cos(aimAngle) * backDist,
+      0.85,
+      cueBall.position.z - Math.sin(aimAngle) * backDist
+    );
+    const localLookAt = new THREE.Vector3(
+      cueBall.position.x + Math.cos(aimAngle) * 2.2,
+      0.15,
+      cueBall.position.z + Math.sin(aimAngle) * 2.2
+    );
+
+    pipCamera.position.copy(localCamPos).applyMatrix4(worldGroup.matrixWorld);
+    const worldLookAt = localLookAt.clone().applyMatrix4(worldGroup.matrixWorld);
+    pipCamera.lookAt(worldLookAt);
+  }
+
+  pipRenderer.setClearColor(0x0f172a, 1);
+  pipRenderer.render(scene, pipCamera);
+}
+
 function animate(timestamp, frame) {
   const rawDt = Math.min(clock.getDelta(), 0.05);
 
@@ -1038,11 +1163,13 @@ function animate(timestamp, frame) {
       camera.lookAt(0, 0, 0);
     }
     renderer.render(scene, camera);
+    renderPipView();
     return;
   }
 
   if (isPaused || (isARSession && !arPlaced)) {
     renderer.render(scene, camera);
+    renderPipView();
     return;
   }
 
@@ -1165,6 +1292,7 @@ function animate(timestamp, frame) {
 
   if (!isARSession && controls.enabled) controls.update();
   renderer.render(scene, camera);
+  renderPipView();
 
   const session = renderer.xr.getSession();
   if (session && arPlaced && canLocalPlayerAct() && !isShooting) {

@@ -696,24 +696,77 @@ canvas {
 /* Ajuste responsivo para pantallas de móvil verticales */
 @media (max-width: 640px) {
   #hud-top {
-    top: 10px;
+    top: 8px;
     gap: 6px;
     width: 96%;
     justify-content: center;
   }
   .player-card {
     min-width: unset;
-    padding: 6px 10px;
+    padding: 5px 10px;
     gap: 6px;
   }
   .player-name {
-    font-size: 12px;
+    font-size: 11px;
   }
   .player-sub {
-    font-size: 10px;
+    font-size: 9.5px;
+  }
+  .turn-banner {
+    font-size: 11px;
+    padding: 4px 12px;
+  }
+  .hud-pill-btn {
+    font-size: 11px;
+    padding: 4px 10px;
   }
   #hud-actions {
-    top: 66px;
-    right: 10px;
+    top: 62px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    gap: 6px;
   }
+  .icon-btn {
+    width: 32px;
+    height: 32px;
+    font-size: 13px;
+  }
+  .sound-pill {
+    height: 32px;
+    font-size: 11px;
+    padding: 0 10px;
+  }
+}
+
+/* --- Ventana flotante Picture-in-Picture (PiP) --- */
+.pip-frame {
+  position: fixed;
+  border: 2.5px solid #38bdf8;
+  border-radius: 12px;
+  background: #0f172a;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.45);
+  pointer-events: none;
+  z-index: 18;
+  overflow: hidden;
+}
+
+.pip-frame canvas {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+
+.pip-label {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #f8fafc;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  letter-spacing: 0.3px;
+  z-index: 2;
 }

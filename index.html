@@ -83,6 +83,11 @@
       </div>
     </div>
 
+    <!-- Marco visual para la ventana secundaria PiP (Cenital / Bola) -->
+    <div id="pip-frame" class="pip-frame hidden">
+      <span id="pip-label" class="pip-label">Vista Cenital</span>
+    </div>
+
     <div id="wii-announcement" class="wii-announcement hidden">
       <div id="wii-ann-badge" class="wii-ann-badge"></div>
       <div class="wii-ann-texts">
@@ -151,8 +156,9 @@
         <button id="btn-cam-2">2 · Cenital</button>
         <button id="btn-cenital-rot" title="Girar cenital Horizontal/Vertical">↻ H/V</button>
         <button id="btn-cam-3">3 · Libre 3D</button>
-        <!-- Botón de cámara secundaria PiP (funciona en PC y en AR) -->
-        <button id="btn-pip-toggle" title="Activar/cambiar vista secundaria flotante">📺 PiP: Off</button>
+        <!-- Botón de ventana flotante multi-vista (disponible tanto en AR como en PC) -->
+        <button id="btn-pip-mode" title="Abrir ventana flotante con Vista Cenital o desde la Bola">👁️ PiP: Off</button>
+        <button id="btn-pip-rot" class="hidden" title="Girar vista cenital del recuadro">↻</button>
       </div>
     </div>
 
