@@ -598,3 +598,122 @@ canvas {
 .wii-announcement.foul .wii-ann-sub {
   color: #b45309;
 }
+
+/* --- Controles Táctiles --- */
+.mobile-controls {
+  position: fixed;
+  bottom: 122px;
+  left: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  z-index: 25;
+  pointer-events: none; /* Deja pasar toques en huecos vacíos */
+}
+
+.mobile-left-group,
+.mobile-right-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.mobile-aim-pad {
+  flex: 1;
+  max-width: 240px;
+  height: 46px;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(6px);
+  border: 1.5px dashed rgba(255, 255, 255, 0.65);
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 700;
+  touch-action: none;
+  pointer-events: auto;
+}
+
+.touch-pill-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 10px 14px;
+  font-weight: 800;
+  font-size: 13px;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.25);
+  touch-action: none;
+}
+
+.turbo-btn {
+  background: rgba(255, 255, 255, 0.92);
+  color: #0f172a;
+  border: 2px solid #cbd5e1;
+}
+
+.turbo-btn.active {
+  background: linear-gradient(180deg, #facc15, #eab308);
+  border-color: #ca8a04;
+  color: #111827;
+  transform: scale(1.06);
+}
+
+.brake-btn {
+  background: #38bdf8;
+  color: #0f172a;
+}
+
+.cancel-btn {
+  background: #f43f5e;
+  color: #ffffff;
+  padding: 8px 12px;
+}
+
+.touch-shoot-btn {
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #22c55e, #15803d);
+  border: 3px solid #ffffff;
+  color: #ffffff;
+  font-weight: 900;
+  font-size: 13px;
+  box-shadow: 0 10px 24px rgba(21, 128, 61, 0.45);
+  touch-action: none;
+  transition: transform 0.1s;
+}
+
+.touch-shoot-btn.charging {
+  background: linear-gradient(180deg, #ef4444, #b91c1c);
+  transform: scale(1.1);
+}
+
+/* Ajuste responsivo para pantallas de móvil verticales */
+@media (max-width: 640px) {
+  #hud-top {
+    top: 10px;
+    gap: 6px;
+    width: 96%;
+    justify-content: center;
+  }
+  .player-card {
+    min-width: unset;
+    padding: 6px 10px;
+    gap: 6px;
+  }
+  .player-name {
+    font-size: 12px;
+  }
+  .player-sub {
+    font-size: 10px;
+  }
+  #hud-actions {
+    top: 66px;
+    right: 10px;
+  }
+}

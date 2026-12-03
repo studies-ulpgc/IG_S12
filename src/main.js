@@ -18,6 +18,7 @@ import {
   setAimAngle,
   startCharge,
   releaseShot,
+  cancelCharge,
   isCharging,
   isShooting,
 } from "./cue.js";
@@ -53,6 +54,9 @@ let cameraMode = 1;
 let cenitalVertical = false;
 let wasMoving = false;
 let keysPressed = {};
+let touchTurboActive = false;
+let touchBrakeActive = false;
+let isTouchDevice = "ontouchstart" in window || navigator.maxTouchPoints > 0;
 let confettiParticles = [];
 let victoryOrbitAngle = 0;
 let lastCollisionSoundTime = 0;
@@ -88,6 +92,51 @@ const DIFF_LABELS = {
   medium: "Medio",
   hard: "Difícil",
 };
+
+function canLocalPlayerAct() {
+  if (gameState.gameOver || isPaused || isStartModalOpen()) return false;
+  if (isARSession && !arPlaced) return false;
+  if (isBotTurn()) return false;
+  // En el Paso 4 añadiremos aquí: if (isOnlineMode && gameState.turn !== localPlayerNum) return false;
+  return true;
+}
+
+function updateMobileControlsVisibility() {
+  const panel = document.getElementById("mobile-controls");
+  if (!panel) return;
+
+  // Lo mostramos en dispositivos táctiles o siempre que estemos en sesión AR en móvil
+  const showPanel = (isTouchDevice || isARSession) && !isStartModalOpen() && !gameState.gameOver && (!isARSession || arPlaced);
+  panel.classList.toggle("hidden", !showPanel);
+
+  if (!showPanel) return;
+
+  const canAct = canLocalPlayerAct();
+  const stopped = areAllBallsStopped();
+
+  // El Turbo solo se permite si es tu turno (o en práctica / vs bot cuando es tu turno)
+  const turboBtn = document.getElementById("btn-touch-turbo");
+  if (turboBtn) {
+    turboBtn.classList.toggle("hidden", !canAct);
+    turboBtn.classList.toggle("active", touchTurboActive);
+  }
+
+  // Apuntar y disparar solo cuando las bolas están quietas y es tu turno
+  const aimPad = document.getElementById("mobile-aim-pad");
+  const shootBtn = document.getElementById("btn-touch-shoot");
+  const brakeBtn = document.getElementById("btn-touch-brake");
+  const cancelBtn = document.getElementById("btn-touch-cancel");
+
+  const canShootNow = canAct && stopped && !isShooting;
+  if (aimPad) aimPad.style.visibility = canShootNow ? "visible" : "hidden";
+  if (shootBtn) {
+    shootBtn.style.visibility = canShootNow || isCharging ? "visible" : "hidden";
+    shootBtn.classList.toggle("charging", isCharging);
+    shootBtn.textContent = isCharging ? "SOLTAR" : "🎱 TIRO";
+  }
+  if (brakeBtn) brakeBtn.classList.toggle("hidden", !isCharging);
+  if (cancelBtn) cancelBtn.classList.toggle("hidden", !isCharging);
+}
 
 async function init() {
   scene = new THREE.Scene();
@@ -212,6 +261,20 @@ function setupWebXR() {
     document.getElementById("btn-ar-scale")?.classList.add("hidden");
     document.getElementById("btn-ar-place")?.classList.add("hidden");
     setCameraMode(1);
+  });
+
+  arController.addEventListener("selectstart", () => {
+    if (!isARSession || !arPlaced) return;
+    if (canLocalPlayerAct() && areAllBallsStopped() && !isCharging && !isShooting) {
+      saveTurnSnapshot();
+      startCharge();
+    }
+  });
+  arController.addEventListener("selectend", () => {
+    if (!isARSession || !arPlaced) return;
+    if (isCharging && canLocalPlayerAct()) {
+      releaseShot();
+    }
   });
 }
 
@@ -601,6 +664,71 @@ function setCameraMode(mode) {
 }
 
 function setupControls() {
+  // --- Controles táctiles ---
+  const aimPad = document.getElementById("mobile-aim-pad");
+  let lastTouchX = null;
+
+  if (aimPad) {
+    aimPad.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      lastTouchX = e.clientX;
+      aimPad.setPointerCapture(e.pointerId);
+    });
+    aimPad.addEventListener("pointermove", (e) => {
+      if (lastTouchX === null || !canLocalPlayerAct() || !areAllBallsStopped() || isShooting) return;
+      const dx = e.clientX - lastTouchX;
+      lastTouchX = e.clientX;
+      setAimAngle(aimAngle + dx * 0.0085);
+    });
+    const endAimTouch = () => { lastTouchX = null; };
+    aimPad.addEventListener("pointerup", endAimTouch);
+    aimPad.addEventListener("pointercancel", endAimTouch);
+  }
+
+  const shootBtn = document.getElementById("btn-touch-shoot");
+  if (shootBtn) {
+    shootBtn.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (canLocalPlayerAct() && areAllBallsStopped() && !isCharging && !isShooting) {
+        saveTurnSnapshot();
+        startCharge();
+      }
+    });
+    const handleShootRelease = (e) => {
+      e.stopPropagation();
+      if (isCharging && canLocalPlayerAct()) {
+        touchBrakeActive = false;
+        releaseShot();
+      }
+    };
+    shootBtn.addEventListener("pointerup", handleShootRelease);
+    shootBtn.addEventListener("pointercancel", handleShootRelease);
+  }
+
+  const brakeBtn = document.getElementById("btn-touch-brake");
+  if (brakeBtn) {
+    brakeBtn.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      touchBrakeActive = true;
+    });
+    const stopBrake = () => { touchBrakeActive = false; };
+    brakeBtn.addEventListener("pointerup", stopBrake);
+    brakeBtn.addEventListener("pointercancel", stopBrake);
+  }
+
+  document.getElementById("btn-touch-cancel")?.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    touchBrakeActive = false;
+    cancelCharge();
+  });
+
+  document.getElementById("btn-touch-turbo")?.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    if (!canLocalPlayerAct()) return;
+    touchTurboActive = !touchTurboActive;
+  });
+
   const startModal = document.getElementById("start-modal");
   if (startModal) {
     startModal.addEventListener("pointerdown", () => startIntroMusic(), { once: true });
@@ -918,7 +1046,10 @@ function animate(timestamp, frame) {
     return;
   }
 
-  const isTurbo = !!keysPressed["Enter"];
+  if (!canLocalPlayerAct()) {
+    touchTurboActive = false;
+  }
+  const isTurbo = canLocalPlayerAct() && (!!keysPressed["Enter"] || touchTurboActive);
   const dt = isTurbo ? rawDt * 2.5 : rawDt;
   const stopped = areAllBallsStopped();
 
@@ -1029,10 +1160,23 @@ function animate(timestamp, frame) {
   }
 
   TWEEN.update();
-  updateCue(dt, stopped && !gameState.gameOver, !!keysPressed["ArrowDown"]);
+  updateCue(dt, stopped && !gameState.gameOver, !!(keysPressed["ArrowDown"] || touchBrakeActive));
+  updateMobileControlsVisibility();
 
   if (!isARSession && controls.enabled) controls.update();
   renderer.render(scene, camera);
+
+  const session = renderer.xr.getSession();
+  if (session && arPlaced && canLocalPlayerAct() && !isShooting) {
+    for (const source of session.inputSources) {
+      if (source.gamepad && source.gamepad.axes.length >= 3) {
+        const axisX = source.gamepad.axes[2] || source.gamepad.axes[0] || 0;
+        if (Math.abs(axisX) > 0.15) {
+          setAimAngle(aimAngle + axisX * 1.5 * dt);
+        }
+      }
+    }
+  }
 }
 
 init();
