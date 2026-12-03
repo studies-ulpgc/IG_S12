@@ -470,7 +470,7 @@ canvas {
 
 #hud-bottom {
   position: fixed;
-  bottom: 20px;
+  bottom: 72px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -482,6 +482,24 @@ canvas {
   border: 2px solid rgba(148, 163, 184, 0.35);
   box-shadow: 0 8px 22px rgba(15, 23, 42, 0.14);
   z-index: 10;
+}
+
+.ar-hint-banner {
+  position: fixed;
+  top: 92px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(15, 23, 42, 0.85);
+  color: #f8fafc;
+  border: 2px solid #38bdf8;
+  padding: 10px 20px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+  z-index: 35;
+  text-align: center;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
 }
 
 .cam-controls {

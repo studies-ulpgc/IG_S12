@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { ARButton } from "three/examples/jsm/webxr/ARButton.js";
 import * as TWEEN from "@tweenjs/tween.js";
 import {
   initPhysics,
@@ -45,6 +46,8 @@ import {
 import { isBotTurn, triggerBotTurn } from "./bot.js";
 
 let scene, camera, renderer, controls;
+export const worldGroup = new THREE.Group();
+
 const clock = new THREE.Clock();
 let cameraMode = 1;
 let cenitalVertical = false;
@@ -57,6 +60,23 @@ let lastCollisionSoundTime = 0;
 let introOrbitAngle = 0;
 let isPaused = false;
 let lastPocketPos = new THREE.Vector3();
+
+// --- Variables WebXR / AR ---
+let isARSession = false;
+let arPlaced = false;
+let reticle = null;
+let hitTestSource = null;
+let localSpace = null;
+let hitTestSourceInitialized = false;
+let arController = null;
+let arHintEl = null;
+
+const AR_SCALES = [
+  { label: "S", value: 0.075 }, // ~75 cm (encima de una mesa real)
+  { label: "M", value: 0.14 },  // ~1.40 m (salón / suelo)
+  { label: "L", value: 0.22 },  // ~2.20 m (tamaño casi real)
+];
+let currentScaleIdx = 1;
 
 const BALL_HEX = {
   1: "#f5b800", 2: "#1d4ed8", 3: "#dc2626", 4: "#581c87",
@@ -72,14 +92,18 @@ const DIFF_LABELS = {
 async function init() {
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x141820);
+  scene.add(worldGroup);
 
-  camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+  camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.01, 100);
   camera.position.set(-6, 3.2, 0);
   initAudioSystem(camera);
 
-  renderer = new THREE.WebGLRenderer({ antialias: true });
+  // alpha: true es indispensable para ver la cámara real en AR
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(window.devicePixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
+  renderer.xr.enabled = true;
   document.body.appendChild(renderer.domElement);
 
   controls = new OrbitControls(camera, renderer.domElement);
@@ -88,18 +112,20 @@ async function init() {
   controls.minDistance = 2;
   controls.maxDistance = 22;
 
-  scene.add(new THREE.AmbientLight(0xffffff, 0.65));
-  const lampLight = new THREE.DirectionalLight(0xfff5e4, 1.2);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+  const lampLight = new THREE.DirectionalLight(0xfff5e4, 1.25);
   lampLight.position.set(0, 10, 2);
   lampLight.castShadow = true;
   lampLight.shadow.mapSize.set(2048, 2048);
-  scene.add(lampLight);
+  worldGroup.add(lampLight);
 
   await initPhysics();
-  buildTable(scene);
-  spawnBalls(scene);
-  initCue(scene);
+  // Construimos todo dentro de worldGroup para poder escalarlo y moverlo en AR
+  buildTable(worldGroup);
+  spawnBalls(worldGroup);
+  initCue(worldGroup);
 
+  setupWebXR();
   setupControls();
   resetGameState("pvp");
   saveTurnSnapshot();
@@ -112,7 +138,136 @@ async function init() {
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  animate();
+  // WebXR requiere setAnimationLoop en lugar de requestAnimationFrame
+  renderer.setAnimationLoop(animate);
+}
+
+function setupWebXR() {
+  // Retícula de suelo/mesa (igual que en los apuntes de clase)
+  const ringGeo = new THREE.RingGeometry(0.12, 0.17, 32).rotateX(-Math.PI / 2);
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide });
+  reticle = new THREE.Mesh(ringGeo, ringMat);
+  reticle.matrixAutoUpdate = false;
+  reticle.visible = false;
+  scene.add(reticle);
+
+  // Banner guía para AR
+  arHintEl = document.createElement("div");
+  arHintEl.className = "ar-hint-banner hidden";
+  arHintEl.textContent = "Apunta al suelo o a una mesa y toca la pantalla para colocar el billar";
+  document.body.appendChild(arHintEl);
+
+  // Botón WebXR AR con Hit-Test y DOM Overlay (mantiene el HUD HTML visible en móvil)
+  const arBtn = ARButton.createButton(renderer, {
+    requiredFeatures: ["hit-test"],
+    optionalFeatures: ["dom-overlay"],
+    domOverlay: { root: document.body },
+  });
+  document.body.appendChild(arBtn);
+
+  // Controlador XR para evento "select" (toque en pantalla AR o gatillo en gafas)
+  arController = renderer.xr.getController(0);
+  arController.addEventListener("select", onXRSelect);
+  scene.add(arController);
+
+  renderer.xr.addEventListener("sessionstart", () => {
+    isARSession = true;
+    arPlaced = false;
+    scene.background = null; // Fondo transparente -> se ve el mundo real
+    controls.enabled = false;
+
+    // Ocultamos la mesa hasta que el usuario elija dónde colocarla
+    worldGroup.visible = false;
+    worldGroup.scale.setScalar(AR_SCALES[currentScaleIdx].value);
+
+    // Ajustamos visibilidad de botones HUD
+    document.getElementById("btn-cam-1")?.classList.add("hidden");
+    document.getElementById("btn-cam-2")?.classList.add("hidden");
+    document.getElementById("btn-cenital-rot")?.classList.add("hidden");
+    document.getElementById("btn-cam-3")?.classList.add("hidden");
+    document.getElementById("btn-ar-scale")?.classList.remove("hidden");
+    document.getElementById("btn-ar-place")?.classList.remove("hidden");
+    arHintEl.classList.remove("hidden");
+  });
+
+  renderer.xr.addEventListener("sessionend", () => {
+    isARSession = false;
+    arPlaced = false;
+    hitTestSourceInitialized = false;
+    hitTestSource = null;
+    reticle.visible = false;
+    arHintEl.classList.add("hidden");
+
+    // Restauramos escena de escritorio
+    scene.background = new THREE.Color(0x141820);
+    worldGroup.visible = true;
+    worldGroup.position.set(0, 0, 0);
+    worldGroup.rotation.set(0, 0, 0);
+    worldGroup.scale.setScalar(1);
+
+    document.getElementById("btn-cam-1")?.classList.remove("hidden");
+    document.getElementById("btn-cam-2")?.classList.remove("hidden");
+    document.getElementById("btn-cenital-rot")?.classList.remove("hidden");
+    document.getElementById("btn-cam-3")?.classList.remove("hidden");
+    document.getElementById("btn-ar-scale")?.classList.add("hidden");
+    document.getElementById("btn-ar-place")?.classList.add("hidden");
+    setCameraMode(1);
+  });
+}
+
+async function initializeHitTestSource() {
+  const session = renderer.xr.getSession();
+  if (!session) return;
+
+  const viewerSpace = await session.requestReferenceSpace("viewer");
+  hitTestSource = await session.requestHitTestSource({ space: viewerSpace });
+  localSpace = await session.requestReferenceSpace("local");
+  hitTestSourceInitialized = true;
+
+  session.addEventListener("end", () => {
+    hitTestSourceInitialized = false;
+    hitTestSource = null;
+  });
+}
+
+function onXRSelect() {
+  if (!isARSession || isStartModalOpen() || isPaused) return;
+
+  // Si aún no hemos colocado la mesa y la retícula detecta superficie, la anclamos ahí
+  if (!arPlaced && reticle && reticle.visible) {
+    worldGroup.position.setFromMatrixPosition(reticle.matrix);
+
+    // Orientamos la mesa mirando hacia el jugador en el plano horizontal
+    const camWorldPos = new THREE.Vector3();
+    camera.getWorldPosition(camWorldPos);
+    const angleToUser = Math.atan2(
+      camWorldPos.x - worldGroup.position.x,
+      camWorldPos.z - worldGroup.position.z
+    );
+    worldGroup.rotation.set(0, angleToUser, 0);
+
+    worldGroup.visible = true;
+    arPlaced = true;
+    reticle.visible = false;
+    arHintEl.classList.add("hidden");
+  }
+}
+
+function enableARRelocate() {
+  if (!isARSession) return;
+  arPlaced = false;
+  worldGroup.visible = false;
+  arHintEl.classList.remove("hidden");
+}
+
+function cycleARScale() {
+  currentScaleIdx = (currentScaleIdx + 1) % AR_SCALES.length;
+  const cfg = AR_SCALES[currentScaleIdx];
+  if (isARSession) {
+    worldGroup.scale.setScalar(cfg.value);
+  }
+  const btn = document.getElementById("btn-ar-scale");
+  if (btn) btn.textContent = `📏 Escala: ${cfg.label}`;
 }
 
 function isStartModalOpen() {
@@ -125,16 +280,16 @@ function restartMatch(newMode = gameState.mode, newDiff = gameState.botDifficult
   isPaused = false;
   document.getElementById("pause-modal")?.classList.add("hidden");
 
-  confettiParticles.forEach((p) => scene.remove(p.mesh));
+  confettiParticles.forEach((p) => worldGroup.remove(p.mesh));
   confettiParticles = [];
   balls.forEach((b) => {
     removeRigidBody(b);
-    scene.remove(b);
+    worldGroup.remove(b);
   });
 
   wasMoving = false;
   resetGameState(newMode, newDiff);
-  spawnBalls(scene);
+  spawnBalls(worldGroup);
   saveTurnSnapshot();
   setAimAngle(0);
 
@@ -147,7 +302,7 @@ function restartMatch(newMode = gameState.mode, newDiff = gameState.botDifficult
       ? "Modo Práctica libre"
       : "Turno: Jugador 1 (Mesa abierta)"
   );
-  setCameraMode(1);
+  if (!isARSession) setCameraMode(1);
 }
 
 function updateHUD(customBanner = null) {
@@ -287,7 +442,6 @@ function playEarlyEightAnimation(pocketPos, result) {
   }
 
   playAwwSound();
-  controls.enabled = false;
 
   const ringGeo = new THREE.RingGeometry(0.15, 0.28, 32);
   ringGeo.rotateX(-Math.PI / 2);
@@ -299,7 +453,7 @@ function playEarlyEightAnimation(pocketPos, result) {
   });
   const ring = new THREE.Mesh(ringGeo, ringMat);
   ring.position.set(pocketPos.x, 0.04, pocketPos.z);
-  scene.add(ring);
+  worldGroup.add(ring);
 
   new TWEEN.Tween(ring.scale)
     .to({ x: 6, y: 6, z: 6 }, 700)
@@ -307,9 +461,16 @@ function playEarlyEightAnimation(pocketPos, result) {
     .start();
   new TWEEN.Tween(ringMat)
     .to({ opacity: 0 }, 700)
-    .onComplete(() => scene.remove(ring))
+    .onComplete(() => worldGroup.remove(ring))
     .start();
 
+  // En AR no movemos la cámara del usuario para evitar mareos
+  if (isARSession) {
+    setTimeout(() => showGameOverModal(result, "💥"), 650);
+    return;
+  }
+
+  controls.enabled = false;
   const camTarget = new THREE.Vector3(pocketPos.x * 0.6, 3.2, pocketPos.z * 0.6 + 2.6);
   new TWEEN.Tween(camera.position)
     .to({ x: camTarget.x, y: camTarget.y, z: camTarget.z }, 500)
@@ -335,7 +496,7 @@ function playVictoryAnimation(result) {
       2.5 + Math.random() * 4,
       (Math.random() - 0.5) * TABLE_DEPTH
     );
-    scene.add(mesh);
+    worldGroup.add(mesh);
     confettiParticles.push({
       mesh,
       vy: -(0.8 + Math.random() * 1.4),
@@ -376,6 +537,8 @@ function getShotCameraCoords() {
 }
 
 function setCameraMode(mode) {
+  if (isARSession) return; // En AR manda el dispositivo físico del usuario
+
   cameraMode = mode;
   document.getElementById("btn-cam-1").classList.toggle("active", mode === 1);
   document.getElementById("btn-cam-2").classList.toggle("active", mode === 2);
@@ -440,11 +603,7 @@ function setCameraMode(mode) {
 function setupControls() {
   const startModal = document.getElementById("start-modal");
   if (startModal) {
-    startModal.addEventListener(
-    "pointerdown",
-    () => startIntroMusic(),
-    { once: true }
-);
+    startModal.addEventListener("pointerdown", () => startIntroMusic(), { once: true });
   }
 
   const togglePause = () => {
@@ -524,6 +683,10 @@ function setupControls() {
   });
   document.getElementById("btn-cam-3").addEventListener("click", () => setCameraMode(3));
 
+  // Botones AR
+  document.getElementById("btn-ar-scale")?.addEventListener("click", cycleARScale);
+  document.getElementById("btn-ar-place")?.addEventListener("click", enableARRelocate);
+
   document.getElementById("btn-pocketed-toggle").addEventListener("click", () => {
     document.getElementById("pocketed-panel").classList.toggle("hidden");
   });
@@ -601,7 +764,6 @@ function findFreeSpot(preferredX = -2.5, preferredZ = 0) {
   }
   return new THREE.Vector3(0, BALL_RADIUS, 0);
 }
-
 
 function checkBallCollisionsAudio() {
   const now = performance.now();
@@ -722,19 +884,36 @@ function respawnCueBallIfPocketed() {
   body.activate();
 }
 
-function animate() {
-  requestAnimationFrame(animate);
+function animate(timestamp, frame) {
   const rawDt = Math.min(clock.getDelta(), 0.05);
 
+  // --- Hit-Test en cada frame de WebXR ---
+  if (isARSession && frame) {
+    if (!hitTestSourceInitialized) {
+      initializeHitTestSource();
+    } else if (hitTestSource && !arPlaced && !isStartModalOpen()) {
+      const hitTestResults = frame.getHitTestResults(hitTestSource);
+      if (hitTestResults.length > 0) {
+        const pose = hitTestResults[0].getPose(localSpace);
+        reticle.visible = true;
+        reticle.matrix.fromArray(pose.transform.matrix);
+      } else {
+        reticle.visible = false;
+      }
+    }
+  }
+
   if (isStartModalOpen()) {
-    introOrbitAngle += rawDt * 0.22;
-    camera.position.set(Math.cos(introOrbitAngle) * 9.5, 5.2, Math.sin(introOrbitAngle) * 9.5);
-    camera.lookAt(0, 0, 0);
+    if (!isARSession) {
+      introOrbitAngle += rawDt * 0.22;
+      camera.position.set(Math.cos(introOrbitAngle) * 9.5, 5.2, Math.sin(introOrbitAngle) * 9.5);
+      camera.lookAt(0, 0, 0);
+    }
     renderer.render(scene, camera);
     return;
   }
 
-  if (isPaused) {
+  if (isPaused || (isARSession && !arPlaced)) {
     renderer.render(scene, camera);
     return;
   }
@@ -761,7 +940,7 @@ function animate() {
     checkPockets();
     checkOutOfBounds();
 
-    if (!areAllBallsStopped() && cameraMode === 1 && cueBall && !cueBall.userData.ballInfo.pocketed) {
+    if (!isARSession && !areAllBallsStopped() && cameraMode === 1 && cueBall && !cueBall.userData.ballInfo.pocketed) {
       const followPos = new THREE.Vector3(
         cueBall.position.x - Math.cos(aimAngle) * 4.5,
         3.4,
@@ -814,7 +993,7 @@ function animate() {
       }
     }
 
-    if (cameraMode === 1 && !gameState.gameOver) {
+    if (!isARSession && cameraMode === 1 && !gameState.gameOver) {
       setCameraMode(1);
     }
   } else if (!stopped) {
@@ -825,7 +1004,7 @@ function animate() {
     triggerBotTurn((msg) => updateHUD(msg));
   }
 
-  if (stopped && !isShooting && !gameState.gameOver) {
+  if (!isARSession && stopped && !isShooting && !gameState.gameOver) {
     if (cameraMode === 1 && cueBall) {
       const { targetPos, lookAtPos } = getShotCameraCoords();
       camera.position.lerp(targetPos, 0.22);
@@ -835,9 +1014,11 @@ function animate() {
   }
 
   if (gameState.gameOver && gameState.winner && confettiParticles.length > 0) {
-    victoryOrbitAngle += rawDt * 0.4;
-    camera.position.set(Math.cos(victoryOrbitAngle) * 9, 6.5, Math.sin(victoryOrbitAngle) * 9);
-    camera.lookAt(0, 0, 0);
+    if (!isARSession) {
+      victoryOrbitAngle += rawDt * 0.4;
+      camera.position.set(Math.cos(victoryOrbitAngle) * 9, 6.5, Math.sin(victoryOrbitAngle) * 9);
+      camera.lookAt(0, 0, 0);
+    }
 
     confettiParticles.forEach((p) => {
       p.mesh.position.y += p.vy * rawDt;
@@ -850,7 +1031,7 @@ function animate() {
   TWEEN.update();
   updateCue(dt, stopped && !gameState.gameOver, !!keysPressed["ArrowDown"]);
 
-  if (controls.enabled) controls.update();
+  if (!isARSession && controls.enabled) controls.update();
   renderer.render(scene, camera);
 }
 
