@@ -4,6 +4,7 @@ import { AmmoLib } from "./physics.js";
 import { BALL_RADIUS, balls, cueBall } from "./balls.js";
 import { TABLE_WIDTH, TABLE_DEPTH } from "./table.js";
 import { playCueHitSound } from "./audio.js";
+import { onlineState } from "./online.js";
 
 export let aimAngle = 0;
 export let isShooting = false;
@@ -100,7 +101,8 @@ function resetAimLineStyle() {
 export function updateCue(dt, allBallsStopped, isBraking = false) {
   if (!cueGroup || !cueBall) return;
 
-  const canAim = allBallsStopped && !cueBall.userData.ballInfo.pocketed;
+  const remoteInMotion = onlineState.active && !onlineState.isHost && onlineState.remoteMoving;
+  const canAim = allBallsStopped && !remoteInMotion && !cueBall.userData.ballInfo.pocketed;
   cueGroup.visible = canAim || isShooting;
   aimGroup.visible = canAim && !isShooting;
 

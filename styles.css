@@ -703,7 +703,7 @@ canvas {
   }
   .player-card {
     min-width: unset;
-    padding: 5px 10px;
+    padding: 5px 9px;
     gap: 6px;
   }
   .player-name {
@@ -713,19 +713,19 @@ canvas {
     font-size: 9.5px;
   }
   .turn-banner {
-    font-size: 11px;
-    padding: 4px 12px;
+    font-size: 10.5px;
+    padding: 4px 10px;
   }
   .hud-pill-btn {
-    font-size: 11px;
+    font-size: 10.5px;
     padding: 4px 10px;
   }
   #hud-actions {
-    top: 62px;
+    top: 72px;
     left: 50%;
     right: auto;
     transform: translateX(-50%);
-    gap: 6px;
+    gap: 8px;
   }
   .icon-btn {
     width: 32px;

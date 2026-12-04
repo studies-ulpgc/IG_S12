@@ -169,6 +169,7 @@ async function init() {
 
   pipRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
   pipRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  pipRenderer.shadowMap.enabled = true;
   const pipFrameEl = document.getElementById("pip-frame");
   if (pipFrameEl) {
     pipFrameEl.appendChild(pipRenderer.domElement);
@@ -1248,7 +1249,7 @@ function renderPipView() {
 
   // Debajo de la barra de acciones superior para que no tape ningún botón
   const marginLeft = 12;
-  const marginTop = isPortrait ? 104 : 84;
+  const marginTop = isPortrait ? 114 : 84;
 
   if (frameEl) {
     frameEl.style.left = `${marginLeft}px`;
@@ -1395,6 +1396,7 @@ function animate(timestamp, frame) {
   }
 
   if (onlineState.active && onlineState.isHost && !stopped) {
+    sendOnlineMessage({ type: "moving", active: true });
     sendOnlineMessage({
       type: "sync_balls",
       balls: balls.map((b) => ({
@@ -1408,6 +1410,9 @@ function animate(timestamp, frame) {
 
   if (stopped && wasMoving) {
     wasMoving = false;
+    if (onlineState.active && onlineState.isHost) {
+      sendOnlineMessage({ type: "moving", active: false });
+    }
     respawnCueBallIfPocketed();
 
     const result = evaluateTurnEnd(findFreeSpot);

@@ -7,6 +7,7 @@ export const onlineState = {
   roomCode: null,
   connected: false,
   remoteTurbo: false,
+  remoteMoving: false,
 };
 
 let peer = null;
@@ -46,6 +47,7 @@ export function hostOnlineRoom() {
   onlineState.roomCode = code;
   onlineState.connected = false;
   onlineState.remoteTurbo = false;
+  onlineState.remoteMoving = false;
 
   setRoomInURL(code);
 
@@ -76,7 +78,7 @@ export function joinOnlineRoom(code) {
   onlineState.roomCode = code;
   onlineState.connected = false;
   onlineState.remoteTurbo = false;
-
+  onlineState.remoteMoving = false;
   callbacks.onConnectingToHost?.(code);
 
   peer = new Peer();
@@ -105,12 +107,17 @@ function setupConnectionEvents() {
       onlineState.remoteTurbo = !!msg.active;
       return;
     }
+    if (msg.type === "moving") {
+      onlineState.remoteMoving = !!msg.active;
+      return;
+    }
     callbacks.onMessage?.(msg);
   });
 
   conn.on("close", () => {
     onlineState.connected = false;
     onlineState.remoteTurbo = false;
+    onlineState.remoteMoving = false;
     callbacks.onDisconnected?.();
   });
 }
@@ -136,5 +143,6 @@ export function disconnectOnline() {
   onlineState.roomCode = null;
   onlineState.connected = false;
   onlineState.remoteTurbo = false;
+  onlineState.remoteMoving = false;
   setRoomInURL(null);
 }
