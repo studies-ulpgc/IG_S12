@@ -9,6 +9,10 @@ export let aimAngle = 0;
 export let isShooting = false;
 export let isCharging = false;
 export let power = 0;
+export let remotePower = 0;
+export function setRemotePower(val) {
+  remotePower = val;
+}
 
 let cueGroup;
 let cueMesh;
@@ -78,6 +82,7 @@ export function setAimAngle(angle) {
 export function cancelCharge() {
   isCharging = false;
   power = 0;
+  remotePower = 0;
   resetAimLineStyle();
   if (cueMesh) {
     new TWEEN.Tween(cueMesh.position)
@@ -122,17 +127,21 @@ export function updateCue(dt, allBallsStopped, isBraking = false) {
     cueGroup.rotation.z = THREE.MathUtils.lerp(maxTilt, minTilt, clearanceRatio);
   }
 
-  if (isCharging && !isShooting) {
-    const rate = isBraking ? -0.95 : 0.85;
-    power = THREE.MathUtils.clamp(power + dt * rate, 0.02, 1);
-    cueMesh.position.x = -(BALL_RADIUS + 0.12 + power * 0.9);
+  const activePower = isCharging ? power : remotePower;
 
-    if (power < 0.5) {
-      dashMat.color.lerpColors(colorGreen, colorYellow, power * 2);
-    } else {
-      dashMat.color.lerpColors(colorYellow, colorRed, (power - 0.5) * 2);
+  if ((isCharging || remotePower > 0) && !isShooting) {
+    if (isCharging) {
+      const rate = isBraking ? -0.95 : 0.85;
+      power = THREE.MathUtils.clamp(power + dt * rate, 0.02, 1);
     }
-  } else if (!isCharging) {
+    cueMesh.position.x = -(BALL_RADIUS + 0.12 + activePower * 0.9);
+
+    if (activePower < 0.5) {
+      dashMat.color.lerpColors(colorGreen, colorYellow, activePower * 2);
+    } else {
+      dashMat.color.lerpColors(colorYellow, colorRed, (activePower - 0.5) * 2);
+    }
+  } else if (!isCharging && remotePower === 0) {
     resetAimLineStyle();
   }
 
@@ -166,7 +175,7 @@ function updateAimLine() {
     totalDist = Math.max(0.25, tMin);
   }
 
-  const currentPower = isCharging ? power : 0;
+  const currentPower = isCharging ? power : remotePower;
   const dashLength = 0.16 + currentPower * 0.22;
   const gapLength = 0.12;
   const thickness = 0.026 + currentPower * 0.042;
@@ -212,6 +221,7 @@ export function releaseShot(customPower = null) {
   isCharging = false;
   isShooting = true;
   power = 0;
+  remotePower = 0;
   resetAimLineStyle();
 
   cueGroup.position.copy(cueBall.position);
@@ -235,26 +245,19 @@ export function releaseShot(customPower = null) {
       body.applyCentralImpulse(new AmmoLib.btVector3(vx, 0, vz));
       playCueHitSound(finalPower);
 
-      new TWEEN.Tween({ x: impactX })
-        .to({ x: -(BALL_RADIUS + 0.3) }, 220)
-        .easing(TWEEN.Easing.Quadratic.Out)
-        .onUpdate((obj) => {
-          cueMesh.position.x = obj.x;
-        })
-        .onComplete(() => {
-          isShooting = false;
-        })
-        .start();
+      // Ocultamos el taco al instante tras impactar la bola
+      cueMesh.position.x = -(BALL_RADIUS + 0.12);
+      cueGroup.visible = false;
+      isShooting = false;
     })
     .start();
 }
 
-// Añade estas dos funciones al final de src/cue.js:
 export function getChargePower() {
   return typeof power !== "undefined" ? power : 0;
 }
 
-export function applyRemoteChargeAndShot(remoteAngle, remotePower) {
+export function applyRemoteChargeAndShot(remoteAngle, remotePowerVal) {
   setAimAngle(remoteAngle);
-  releaseShot(remotePower);
+  releaseShot(remotePowerVal);
 }

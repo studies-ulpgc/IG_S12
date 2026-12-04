@@ -23,6 +23,7 @@ import {
   isShooting,
   getChargePower,
   applyRemoteChargeAndShot,
+  setRemotePower,
 } from "./cue.js";
 import {
   onlineState,
@@ -606,13 +607,24 @@ function playVictoryAnimation(result) {
 
 function showGameOverModal(result, icon) {
   const isBot = gameState.mode === "bot";
-  const playerLostToBot = isBot && result.winner === 2;
-  const winnerLabel = playerLostToBot ? "el Bot" : `Jugador ${result.winner}`;
+  const isOnline = onlineState.active;
+
+  const localLost =
+    (isBot && result.winner === 2) ||
+    (isOnline && result.winner !== onlineState.playerNum);
+
+  const winnerLabel =
+    isBot && result.winner === 2
+      ? "el Bot"
+      : isOnline
+        ? (result.winner === onlineState.playerNum ? "Tú" : `Jugador ${result.winner}`)
+        : `Jugador ${result.winner}`;
+
   const reasonText = isBot ? result.reason.replace("Jugador 2", "el Bot") : result.reason;
 
-  document.getElementById("gameover-icon").textContent = playerLostToBot ? "☠️" : icon;
+  document.getElementById("gameover-icon").textContent = localLost ? "☠️" : icon;
   const titleEl = document.getElementById("gameover-title");
-  titleEl.textContent = playerLostToBot ? "¡Perdiste!" : `¡Gana ${winnerLabel}!`;
+  titleEl.textContent = localLost ? "¡Perdiste!" : `¡Gana ${winnerLabel}!`;
   titleEl.style.color = result.winner === 1 ? "#0284c7" : "#e11d48";
   document.getElementById("gameover-reason").textContent = reasonText;
   document.getElementById("gameover-modal").classList.remove("hidden");
@@ -793,7 +805,7 @@ function setupControls() {
       !isCharging &&
       !isShooting &&
       !gameState.gameOver &&
-      !isBotTurn() &&
+      canLocalPlayerAct() &&
       !isStartModalOpen()
     ) {
       e.preventDefault();
@@ -884,12 +896,23 @@ function setupControls() {
   });
   document.getElementById("btn-surrender").addEventListener("click", () => {
     if (isBotTurn()) return;
+    // En online solo puedes rendirte tú (no rendir al rival en su turno)
+    if (onlineState.active && gameState.turn !== onlineState.playerNum) return;
+
     const res = surrenderGame();
     if (res) {
+      if (onlineState.active) {
+        sendOnlineMessage({ type: "surrender", winner: res.winner, reason: res.reason });
+      }
       updateHUD(res.reason);
-      playVictoryFanfare();
-      playApplauseSound();
-      playVictoryAnimation(res);
+      if (onlineState.active) {
+        playAwwSound();
+        showGameOverModal(res, "☠️");
+      } else {
+        playVictoryFanfare();
+        playApplauseSound();
+        playVictoryAnimation(res);
+      }
     }
   });
 
@@ -957,7 +980,9 @@ function setupControls() {
     onMessage: (msg) => {
       if (msg.type === "aim") {
         setAimAngle(msg.angle);
+        setRemotePower(msg.power || 0);
       } else if (msg.type === "shot" && onlineState.isHost) {
+        setRemotePower(0);
         saveTurnSnapshot();
         applyRemoteChargeAndShot(msg.angle, msg.power);
       } else if (msg.type === "sync_balls" && !onlineState.isHost) {
@@ -987,6 +1012,8 @@ function setupControls() {
         const res = surrenderGame();
         if (res) {
           updateHUD(res.reason);
+          playVictoryFanfare();
+          playApplauseSound();
           playVictoryAnimation(res);
         }
       }
@@ -1329,11 +1356,11 @@ function animate(timestamp, frame) {
   const stopped = areAllBallsStopped();
 
   if (onlineState.active && onlineState.connected && gameState.turn === onlineState.playerNum) {
-  sendOnlineMessage({ type: "turbo", active: localTurbo });
-  if (stopped && !isShooting) {
-    sendOnlineMessage({ type: "aim", angle: aimAngle });
+    sendOnlineMessage({ type: "turbo", active: localTurbo });
+    if (stopped && !isShooting) {
+      sendOnlineMessage({ type: "aim", angle: aimAngle, power: isCharging ? getChargePower() : 0 });
+    }
   }
-}
 
   if (!isShooting && !gameState.gameOver && !isBotTurn()) {
     const turnSpeed = keysPressed["ShiftLeft"] || keysPressed["ShiftRight"] ? 2.4 : 1.1;
