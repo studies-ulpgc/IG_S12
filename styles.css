@@ -770,3 +770,38 @@ canvas {
   letter-spacing: 0.3px;
   z-index: 2;
 }
+
+/* --- Multijugador Online --- */
+.online-mode-btn {
+  border-color: #bae6fd;
+  background: linear-gradient(180deg, #ffffff, #f0f9ff);
+}
+
+.online-share-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.online-share-box input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.online-btn-row {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
+.online-btn-row button {
+  flex: 1;
+}

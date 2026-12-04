@@ -248,3 +248,13 @@ export function releaseShot(customPower = null) {
     })
     .start();
 }
+
+// Añade estas dos funciones al final de src/cue.js:
+export function getChargePower() {
+  return typeof power !== "undefined" ? power : 0;
+}
+
+export function applyRemoteChargeAndShot(remoteAngle, remotePower) {
+  setAimAngle(remoteAngle);
+  releaseShot(remotePower);
+}

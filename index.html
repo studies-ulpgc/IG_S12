@@ -6,6 +6,7 @@
     <title>Billar 3D - Three.js & Ammo.js</title>
     <link rel="stylesheet" href="./styles.css" />
     <script src="https://cdn.jsdelivr.net/gh/kripken/ammo.js@HEAD/builds/ammo.js"></script>
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   </head>
   <body>
     <div id="start-modal" class="modal-overlay wii-intro-overlay">
@@ -25,6 +26,11 @@
             <span class="mode-desc">Dos jugadores en el mismo equipo</span>
           </button>
 
+          <button id="btn-mode-online" class="mode-btn online-mode-btn">
+            <span class="mode-title">🌐 1 vs 1 Online</span>
+            <span class="mode-desc">Crea una sala y comparte el enlace con un amigo</span>
+          </button>
+
           <div class="bot-box">
             <span class="mode-title">Vs Bot</span>
             <div class="diff-row">
@@ -34,6 +40,27 @@
             </div>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- AHORA FUERA DE #start-modal -->
+    <div id="online-modal" class="modal-overlay hidden">
+      <div class="modal-card wii-card">
+        <div class="gameover-icon">🌐</div>
+        <h2 id="online-modal-title">Sala Multijugador</h2>
+        <p id="online-modal-status" class="start-subtitle">Creando sala...</p>
+
+        <div id="online-share-box" class="online-share-box hidden">
+          <input id="online-link-input" type="text" readonly />
+          <div class="online-btn-row">
+            <button id="btn-copy-link" class="primary-btn">📋 Copiar enlace</button>
+            <button id="btn-share-link" class="secondary-btn">📤 Compartir</button>
+          </div>
+        </div>
+
+        <button id="btn-cancel-online" class="secondary-btn wii-full-btn" style="margin-top: 12px;">
+          Cancelar
+        </button>
       </div>
     </div>
 

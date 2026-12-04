@@ -21,7 +21,18 @@ import {
   cancelCharge,
   isCharging,
   isShooting,
+  getChargePower,
+  applyRemoteChargeAndShot,
 } from "./cue.js";
+import {
+  onlineState,
+  initOnlineCallbacks,
+  hostOnlineRoom,
+  joinOnlineRoom,
+  getRoomFromURL,
+  sendOnlineMessage,
+  disconnectOnline,
+} from "./online.js";
 import {
   gameState,
   resetGameState,
@@ -101,7 +112,9 @@ function canLocalPlayerAct() {
   if (gameState.gameOver || isPaused || isStartModalOpen()) return false;
   if (isARSession && !arPlaced) return false;
   if (isBotTurn()) return false;
-  // En el Paso 4 añadiremos aquí: if (isOnlineMode && gameState.turn !== localPlayerNum) return false;
+  if (onlineState.active && (!onlineState.connected || gameState.turn !== onlineState.playerNum)) {
+    return false;
+  }
   return true;
 }
 
@@ -394,12 +407,20 @@ function updateHUD(customBanner = null) {
   p1Card.classList.toggle("active", isPractice || gameState.turn === 1);
   p2Card.classList.toggle("active", !isPractice && gameState.turn === 2);
 
-  document.getElementById("name-p1").textContent = isPractice ? "Práctica" : "Jugador 1";
+  const isOnline = onlineState.active;
+  document.getElementById("name-p1").textContent = isPractice
+    ? "Práctica"
+    : isOnline
+      ? (onlineState.playerNum === 1 ? "Tú (J1)" : "Rival (J1)")
+      : "Jugador 1";
+
   const nameP2 = document.getElementById("name-p2");
   if (nameP2) {
     nameP2.textContent = isBot
       ? `Bot (${DIFF_LABELS[gameState.botDifficulty] || "Medio"})`
-      : "Jugador 2";
+      : isOnline
+        ? (onlineState.playerNum === 2 ? "Tú (J2)" : "Rival (J2)")
+        : "Jugador 2";
   }
 
   const updatePlayerBadge = (player) => {
@@ -712,6 +733,11 @@ function setupControls() {
       e.stopPropagation();
       if (isCharging && canLocalPlayerAct()) {
         touchBrakeActive = false;
+        if (onlineState.active && !onlineState.isHost) {
+          sendOnlineMessage({ type: "shot", angle: aimAngle, power: getChargePower() });
+          cancelCharge();
+          return;
+        }
         releaseShot();
       }
     };
@@ -781,7 +807,12 @@ function setupControls() {
 
   window.addEventListener("keyup", (e) => {
     keysPressed[e.code] = false;
-    if (e.code === "Space" && isCharging && !isBotTurn()) {
+    if (e.code === "Space" && isCharging && canLocalPlayerAct()) {
+      if (onlineState.active && !onlineState.isHost) {
+        sendOnlineMessage({ type: "shot", angle: aimAngle, power: getChargePower() });
+        cancelCharge();
+        return;
+      }
       releaseShot();
     }
   });
@@ -862,7 +893,10 @@ function setupControls() {
     }
   });
 
-  document.getElementById("btn-play-again").addEventListener("click", () => restartMatch(gameState.mode, gameState.botDifficulty));
+  document.getElementById("btn-play-again").addEventListener("click", () => {
+    if (onlineState.active) sendOnlineMessage({ type: "restart" });
+    restartMatch(gameState.mode, gameState.botDifficulty);
+  });
   document.getElementById("btn-toggle-practice").addEventListener("click", () => {
     if (startModal) {
       document.getElementById("gameover-modal").classList.add("hidden");
@@ -892,6 +926,117 @@ function setupControls() {
   document.getElementById("btn-pip-rot")?.addEventListener("click", () => {
     pipRotated = !pipRotated;
   });
+
+  const onlineModal = document.getElementById("online-modal");
+  const onlineTitle = document.getElementById("online-modal-title");
+  const onlineStatus = document.getElementById("online-modal-status");
+  const onlineShareBox = document.getElementById("online-share-box");
+  const onlineInput = document.getElementById("online-link-input");
+
+  initOnlineCallbacks({
+    onWaitingForGuest: (shareUrl) => {
+      document.getElementById("start-modal")?.classList.add("hidden");
+      onlineModal?.classList.remove("hidden");
+      onlineShareBox?.classList.remove("hidden");
+      if (onlineTitle) onlineTitle.textContent = "Sala creada";
+      if (onlineStatus) onlineStatus.textContent = "Comparte este enlace. La partida empezará en cuanto entre tu rival:";
+      if (onlineInput) onlineInput.value = shareUrl;
+    },
+    onConnectingToHost: (code) => {
+      document.getElementById("start-modal")?.classList.add("hidden");
+      onlineModal?.classList.remove("hidden");
+      onlineShareBox?.classList.add("hidden");
+      if (onlineTitle) onlineTitle.textContent = "Conectando...";
+      if (onlineStatus) onlineStatus.textContent = `Uniéndose a la sala ${code}...`;
+    },
+    onConnected: (isHost) => {
+      onlineModal?.classList.add("hidden");
+      restartMatch("pvp");
+      updateHUD(isHost ? "¡Rival conectado! Tu turno (J1)" : "¡Conectado! Turno del Jugador 1");
+    },
+    onMessage: (msg) => {
+      if (msg.type === "aim") {
+        setAimAngle(msg.angle);
+      } else if (msg.type === "shot" && onlineState.isHost) {
+        saveTurnSnapshot();
+        applyRemoteChargeAndShot(msg.angle, msg.power);
+      } else if (msg.type === "sync_balls" && !onlineState.isHost) {
+        msg.balls.forEach((bData, idx) => {
+          const b = balls[idx];
+          if (!b) return;
+          b.userData.ballInfo.pocketed = bData.pocketed;
+          b.visible = !bData.pocketed;
+          b.position.set(bData.x, bData.y, bData.z);
+          const body = b.userData.physicsBody;
+          const t = new AmmoLib.btTransform();
+          t.setIdentity();
+          t.setOrigin(new AmmoLib.btVector3(bData.x, bData.y, bData.z));
+          body.setWorldTransform(t);
+          body.setLinearVelocity(new AmmoLib.btVector3(0, 0, 0));
+          body.setAngularVelocity(new AmmoLib.btVector3(0, 0, 0));
+        });
+      } else if (msg.type === "sync_state" && !onlineState.isHost) {
+        Object.assign(gameState, msg.state);
+        updateHUD(msg.banner);
+        if (msg.announcement) showWiiAnnouncement(msg.announcement);
+        if (msg.result?.event === "win") playVictoryAnimation(msg.result);
+        if (msg.result?.event === "early_eight_loss") showGameOverModal(msg.result, "💥");
+      } else if (msg.type === "restart") {
+        restartMatch("pvp");
+      } else if (msg.type === "surrender") {
+        const res = surrenderGame();
+        if (res) {
+          updateHUD(res.reason);
+          playVictoryAnimation(res);
+        }
+      }
+    },
+    onDisconnected: () => {
+      alert("El otro jugador se ha desconectado de la partida.");
+      disconnectOnline();
+      document.getElementById("start-modal")?.classList.remove("hidden");
+      startIntroMusic();
+    },
+    onError: (errText) => {
+      if (onlineStatus) onlineStatus.textContent = errText;
+    },
+  });
+
+  document.getElementById("btn-mode-online")?.addEventListener("click", () => {
+    hostOnlineRoom();
+  });
+
+  document.getElementById("btn-copy-link")?.addEventListener("click", async () => {
+    if (!onlineInput) return;
+    await navigator.clipboard.writeText(onlineInput.value);
+    const btn = document.getElementById("btn-copy-link");
+    if (btn) {
+      btn.textContent = "✅ ¡Copiado!";
+      setTimeout(() => (btn.textContent = "📋 Copiar enlace"), 1800);
+    }
+  });
+
+  document.getElementById("btn-share-link")?.addEventListener("click", () => {
+    if (navigator.share && onlineInput) {
+      navigator.share({
+        title: "Billar 3D AR - Juega conmigo",
+        text: "¡Únete a mi partida de Billar 3D!",
+        url: onlineInput.value,
+      }).catch(() => {});
+    }
+  });
+
+  document.getElementById("btn-cancel-online")?.addEventListener("click", () => {
+    disconnectOnline();
+    onlineModal?.classList.add("hidden");
+    document.getElementById("start-modal")?.classList.remove("hidden");
+  });
+
+  // Si alguien abre la web con ?room=XXXX, se une automáticamente
+  const roomFromUrl = getRoomFromURL();
+  if (roomFromUrl) {
+    joinOnlineRoom(roomFromUrl);
+  }
 }
 
 function areAllBallsStopped() {
@@ -1176,9 +1321,19 @@ function animate(timestamp, frame) {
   if (!canLocalPlayerAct()) {
     touchTurboActive = false;
   }
-  const isTurbo = canLocalPlayerAct() && (!!keysPressed["Enter"] || touchTurboActive);
+  const localTurbo = canLocalPlayerAct() && (!!keysPressed["Enter"] || touchTurboActive);
+  const isTurbo = onlineState.active
+    ? (gameState.turn === onlineState.playerNum ? localTurbo : onlineState.remoteTurbo)
+    : localTurbo;
   const dt = isTurbo ? rawDt * 2.5 : rawDt;
   const stopped = areAllBallsStopped();
+
+  if (onlineState.active && onlineState.connected && gameState.turn === onlineState.playerNum) {
+  sendOnlineMessage({ type: "turbo", active: localTurbo });
+  if (stopped && !isShooting) {
+    sendOnlineMessage({ type: "aim", angle: aimAngle });
+  }
+}
 
   if (!isShooting && !gameState.gameOver && !isBotTurn()) {
     const turnSpeed = keysPressed["ShiftLeft"] || keysPressed["ShiftRight"] ? 2.4 : 1.1;
@@ -1210,6 +1365,18 @@ function animate(timestamp, frame) {
     }
 
     if (areAllBallsStopped()) break;
+  }
+
+  if (onlineState.active && onlineState.isHost && !stopped) {
+    sendOnlineMessage({
+      type: "sync_balls",
+      balls: balls.map((b) => ({
+        x: b.position.x,
+        y: b.position.y,
+        z: b.position.z,
+        pocketed: b.userData.ballInfo.pocketed,
+      })),
+    });
   }
 
   if (stopped && wasMoving) {
@@ -1253,6 +1420,30 @@ function animate(timestamp, frame) {
 
     if (!isARSession && cameraMode === 1 && !gameState.gameOver) {
       setCameraMode(1);
+    }
+
+    if (onlineState.active && onlineState.isHost) {
+      sendOnlineMessage({
+        type: "sync_balls",
+        balls: balls.map((b) => ({
+          x: b.position.x,
+          y: b.position.y,
+          z: b.position.z,
+          pocketed: b.userData.ballInfo.pocketed,
+        })),
+      });
+      sendOnlineMessage({
+        type: "sync_state",
+        state: {
+          turn: gameState.turn,
+          groups: gameState.groups,
+          allPocketed: gameState.allPocketed,
+          gameOver: gameState.gameOver,
+          winner: gameState.winner,
+        },
+        banner: result?.message || result?.reason || `Turno: Jugador ${gameState.turn}`,
+        result,
+      });
     }
   } else if (!stopped) {
     wasMoving = true;
