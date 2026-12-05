@@ -111,6 +111,12 @@ export function hostOnlineRoom() {
   peer.on("error", (err) => {
     callbacks.onError?.(`Error de sala (${err.type || err.message}). Pulsa Cancelar e inténtalo de nuevo.`);
   });
+
+  peer.on("disconnected", () => {
+    if (peer && !peer.destroyed) {
+      try { peer.reconnect(); } catch (_) {}
+    }
+  });
 }
 
 export function joinOnlineRoom(code) {
@@ -135,6 +141,12 @@ export function joinOnlineRoom(code) {
   peer.on("error", (err) => {
     setRoomInURL(null);
     callbacks.onError?.(`La sala ya no existe o expiró (${err.type || "error"}). Crea una nueva.`);
+  });
+
+  peer.on("disconnected", () => {
+    if (peer && !peer.destroyed) {
+      try { peer.reconnect(); } catch (_) {}
+    }
   });
 }
 

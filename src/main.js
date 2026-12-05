@@ -335,6 +335,10 @@ function onXRSelect() {
     arPlaced = true;
     reticle.visible = false;
     arHintEl.classList.add("hidden");
+
+    if (onlineState.active && !onlineState.isHost) {
+      sendOnlineMessage({ type: "request_sync" });
+    }
   }
 }
 
@@ -976,6 +980,31 @@ function setupControls() {
       if (msg.type === "aim") {
         setAimAngle(msg.angle);
         setRemotePower(msg.power || 0);
+      } else if (msg.type === "request_sync" && onlineState.isHost) {
+        sendOnlineMessage({
+          type: "sync_balls",
+          balls: balls.map((b) => ({
+            x: b.position.x,
+            y: b.position.y,
+            z: b.position.z,
+            qx: b.quaternion.x,
+            qy: b.quaternion.y,
+            qz: b.quaternion.z,
+            qw: b.quaternion.w,
+            pocketed: b.userData.ballInfo.pocketed,
+          })),
+        });
+        sendOnlineMessage({
+          type: "sync_state",
+          state: {
+            turn: gameState.turn,
+            groups: gameState.groups,
+            allPocketed: gameState.allPocketed,
+            gameOver: gameState.gameOver,
+            winner: gameState.winner,
+          },
+          banner: `Turno: Jugador ${gameState.turn}`,
+        });
       } else if (msg.type === "shot" && onlineState.isHost) {
         setRemotePower(0);
         saveTurnSnapshot();
@@ -1340,7 +1369,7 @@ function animate(timestamp, frame) {
     return;
   }
 
-  if (isPaused || (isARSession && !arPlaced)) {
+  if (isPaused) {
     renderer.render(scene, camera);
     renderPipView();
     return;
@@ -1415,7 +1444,19 @@ function animate(timestamp, frame) {
   if (stopped && wasMoving) {
     wasMoving = false;
     if (onlineState.active && onlineState.isHost) {
-      sendOnlineMessage({ type: "moving", active: false });
+      sendOnlineMessage({
+        type: "sync_balls",
+        balls: balls.map((b) => ({
+          x: b.position.x,
+          y: b.position.y,
+          z: b.position.z,
+          qx: b.quaternion.x,
+          qy: b.quaternion.y,
+          qz: b.quaternion.z,
+          qw: b.quaternion.w,
+          pocketed: b.userData.ballInfo.pocketed,
+        })),
+      });
     }
     respawnCueBallIfPocketed();
 
