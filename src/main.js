@@ -131,7 +131,7 @@ function updateMobileControlsVisibility() {
   if (!showPanel) return;
 
   const canAct = canLocalPlayerAct();
-  const stopped = areAllBallsStopped();
+  const stopped = areAllBallsStopped() && !isShooting;
 
   // El Turbo solo se permite si es tu turno (o en práctica / vs bot cuando es tu turno)
   const turboBtn = document.getElementById("btn-touch-turbo");
@@ -748,10 +748,6 @@ function setupControls() {
       e.stopPropagation();
       if (isCharging && canLocalPlayerAct()) {
         touchBrakeActive = false;
-        const pwr = getChargePower();
-        if (onlineState.active && !onlineState.isHost) {
-          sendOnlineMessage({ type: "shot", angle: aimAngle, power: pwr });
-        }
         releaseShot();
       }
     };
@@ -822,10 +818,6 @@ function setupControls() {
   window.addEventListener("keyup", (e) => {
     keysPressed[e.code] = false;
     if (e.code === "Space" && isCharging && canLocalPlayerAct()) {
-      const pwr = getChargePower();
-      if (onlineState.active && !onlineState.isHost) {
-        sendOnlineMessage({ type: "shot", angle: aimAngle, power: pwr });
-      }
       releaseShot();
     }
   });
@@ -1411,7 +1403,7 @@ function animate(timestamp, frame) {
     }
   }
 
-  if (!isShooting && !gameState.gameOver && !isBotTurn()) {
+  if (!isShooting && canLocalPlayerAct()) {
     const turnSpeed = keysPressed["ShiftLeft"] || keysPressed["ShiftRight"] ? 2.4 : 1.1;
     if (keysPressed["ArrowLeft"]) setAimAngle(aimAngle - turnSpeed * dt);
     if (keysPressed["ArrowRight"]) setAimAngle(aimAngle + turnSpeed * dt);

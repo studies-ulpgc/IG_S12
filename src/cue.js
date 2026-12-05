@@ -220,6 +220,11 @@ export function releaseShot(customPower = null) {
   if (!isCharging && customPower === null) return;
   const finalPower = customPower !== null ? customPower : Math.max(power, 0.08);
 
+  // Si este jugador acaba de soltar el tiro localmente, avisamos al rival al instante
+  if (customPower === null && onlineState.active) {
+    sendOnlineMessage({ type: "shot", angle: aimAngle, power: finalPower });
+  }
+
   isCharging = false;
   isShooting = true;
   power = 0;
@@ -247,11 +252,6 @@ export function releaseShot(customPower = null) {
       body.applyCentralImpulse(new AmmoLib.btVector3(vx, 0, vz));
       playCueHitSound(finalPower);
 
-      if (onlineState.active && onlineState.isHost) {
-        sendOnlineMessage({ type: "shot", angle: aimAngle, power: finalPower });
-      }
-
-      // Ocultamos el taco al instante tras impactar la bola
       cueMesh.position.x = -(BALL_RADIUS + 0.12);
       cueGroup.visible = false;
       isShooting = false;
