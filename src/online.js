@@ -8,6 +8,8 @@ export const onlineState = {
   connected: false,
   remoteTurbo: false,
   remoteMoving: false,
+  remoteAimDir: 0,
+  remoteAimFast: false,
 };
 
 let peer = null;
@@ -92,6 +94,8 @@ export function hostOnlineRoom() {
   onlineState.connected = false;
   onlineState.remoteTurbo = false;
   onlineState.remoteMoving = false;
+  onlineState.remoteAimDir = 0; 
+  onlineState.remoteAimFast = false;
 
   setRoomInURL(code);
   const shareUrl = window.location.href;
@@ -128,6 +132,8 @@ export function joinOnlineRoom(code) {
   onlineState.connected = false;
   onlineState.remoteTurbo = false;
   onlineState.remoteMoving = false;
+  onlineState.remoteAimDir = 0;
+  onlineState.remoteAimFast = false;
 
   callbacks.onConnectingToHost?.(code);
 
@@ -169,6 +175,14 @@ function setupConnectionEvents() {
       onlineState.remoteMoving = !!msg.active;
       return;
     }
+    if (msg.type === "aim_input") {
+      onlineState.remoteAimDir = msg.dir || 0;
+      onlineState.remoteAimFast = !!msg.fast;
+      if (typeof msg.angle === "number") {
+        callbacks.onMessage?.({ type: "aim", angle: msg.angle, power: msg.power || 0 });
+      }
+      return;
+    }
     callbacks.onMessage?.(msg);
   });
 
@@ -177,6 +191,8 @@ function setupConnectionEvents() {
     onlineState.connected = false;
     onlineState.remoteTurbo = false;
     onlineState.remoteMoving = false;
+    onlineState.remoteAimDir = 0;
+    onlineState.remoteAimFast = false;
     setRoomInURL(null);
     callbacks.onDisconnected?.();
   });
@@ -205,5 +221,7 @@ export function disconnectOnline() {
   onlineState.connected = false;
   onlineState.remoteTurbo = false;
   onlineState.remoteMoving = false;
+  onlineState.remoteAimDir = 0;
+  onlineState.remoteAimFast = false;
   setRoomInURL(null);
 }

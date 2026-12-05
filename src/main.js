@@ -80,6 +80,8 @@ let lastCollisionSoundTime = 0;
 let lastSentAimAngle = null;
 let lastSentAimPower = null;
 let lastSentTurbo = null;
+let lastSentAimDir = 0;
+let lastSentAimFast = false;
 let lastBallSyncTime = 0;
 let lastAimSendTime = 0;
 let remoteTargetAimAngle = null;
@@ -1055,6 +1057,7 @@ function setupControls() {
           banner: `Turno: Jugador ${gameState.turn}`,
         });
       } else if (msg.type === "shot") {
+        onlineState.remoteAimDir = 0;
         remoteTargetAimAngle = null;
         setRemotePower(0);
         if (onlineState.isHost) {
@@ -1496,19 +1499,36 @@ function animate(timestamp, frame) {
   const dt = isTurbo ? rawDt * 2.5 : rawDt;
   const isClientOnline = onlineState.active && !onlineState.isHost;
   const stopped = isClientOnline
-    ? (!onlineState.remoteMoving && !isShooting && areAllBallsStopped())
+    ? (!onlineState.remoteMoving && !isShooting)
     : (areAllBallsStopped() && !isShooting);
+
+  const localAimDir =
+    !isShooting && canLocalPlayerAct()
+      ? (keysPressed["ArrowLeft"] || touchAimDir === -1 ? -1 : keysPressed["ArrowRight"] || touchAimDir === 1 ? 1 : 0)
+      : 0;
+  const localAimFast = !!(keysPressed["ShiftLeft"] || keysPressed["ShiftRight"] || touchAimDir !== 0);
 
   if (onlineState.active && onlineState.connected && gameState.turn === onlineState.playerNum) {
     if (localTurbo !== lastSentTurbo) {
       lastSentTurbo = localTurbo;
       sendOnlineMessage({ type: "turbo", active: localTurbo });
     }
+    if (localAimDir !== lastSentAimDir || localAimFast !== lastSentAimFast) {
+      lastSentAimDir = localAimDir;
+      lastSentAimFast = localAimFast;
+      sendOnlineMessage({
+        type: "aim_input",
+        dir: localAimDir,
+        fast: localAimFast,
+        angle: aimAngle,
+        power: isCharging ? getChargePower() : 0,
+      });
+    }
     if (stopped && !isShooting) {
       const curPow = isCharging ? getChargePower() : 0;
       const nowAim = performance.now();
       const roundedAngle = Math.round(aimAngle * 1000) / 1000;
-      if ((roundedAngle !== lastSentAimAngle || curPow !== lastSentAimPower) && nowAim - lastAimSendTime >= 45) {
+      if ((roundedAngle !== lastSentAimAngle || curPow !== lastSentAimPower) && nowAim - lastAimSendTime >= 60) {
         lastSentAimAngle = roundedAngle;
         lastSentAimPower = curPow;
         lastAimSendTime = nowAim;
@@ -1517,15 +1537,10 @@ function animate(timestamp, frame) {
     }
   }
 
-  if (!isShooting && canLocalPlayerAct()) {
-    const turnSpeed =
-      keysPressed["ShiftLeft"] || keysPressed["ShiftRight"]
-        ? 2.4
-        : touchAimDir !== 0
-          ? 1.55
-          : 1.1;
-    if (keysPressed["ArrowLeft"] || touchAimDir === -1) setAimAngle(aimAngle - turnSpeed * dt);
-    if (keysPressed["ArrowRight"] || touchAimDir === 1) setAimAngle(aimAngle + turnSpeed * dt);
+  // Movimiento local del taco
+  if (localAimDir !== 0) {
+    const turnSpeed = localAimFast ? 1.85 : 1.1;
+    setAimAngle(aimAngle + localAimDir * turnSpeed * dt);
   }
 
   const simSteps = !stopped && isTurbo ? 4 : 1;
@@ -1554,36 +1569,16 @@ function animate(timestamp, frame) {
       if (areAllBallsStopped()) break;
     }
   } else {
-    // Física local + corrección suave del Host para choques inmediatos en AR/Online
-    if (onlineState.remoteMoving || isShooting || !areAllBallsStopped()) {
-      updatePhysics(rawDt);
-      checkBallCollisionsAudio();
-    }
+    // Interpolación suave sin ejecutar física duplicada (mantiene 60 FPS en móvil y rotación natural)
+    const alpha = 1 - Math.exp(-28 * rawDt);
     for (const b of balls) {
       if (b.userData.ballInfo.pocketed) continue;
       if (b.userData.netTargetPos) {
-        b.position.lerp(b.userData.netTargetPos, 0.35);
-        const body = b.userData.physicsBody;
-        if (body) {
-          const t = body.getWorldTransform();
-          t.setOrigin(new AmmoLib.btVector3(b.position.x, b.position.y, b.position.z));
-          body.setWorldTransform(t);
-        }
+        b.position.lerp(b.userData.netTargetPos, alpha);
       }
       if (b.userData.netTargetQuat) {
-        b.quaternion.slerp(b.userData.netTargetQuat, 0.35);
+        b.quaternion.slerp(b.userData.netTargetQuat, alpha);
       }
-    }
-
-    if (!isARSession && onlineState.remoteMoving && cameraMode === 1 && cueBall && !cueBall.userData.ballInfo.pocketed) {
-      const followPos = new THREE.Vector3(
-        cueBall.position.x - Math.cos(aimAngle) * 4.5,
-        3.4,
-        cueBall.position.z - Math.sin(aimAngle) * 4.5
-      );
-      camera.position.lerp(followPos, 0.08);
-      controls.target.lerp(cueBall.position, 0.15);
-      camera.lookAt(controls.target);
     }
   }
 
@@ -1715,13 +1710,19 @@ function animate(timestamp, frame) {
   }
 
   TWEEN.update();
-  if (onlineState.active && gameState.turn !== onlineState.playerNum && remoteTargetAimAngle !== null && !isShooting) {
-    const diff = remoteTargetAimAngle - aimAngle;
-    if (Math.abs(diff) < 0.004) {
-      setAimAngle(remoteTargetAimAngle);
-    } else {
-      const smooth = 1 - Math.exp(-22 * rawDt);
-      setAimAngle(aimAngle + diff * smooth);
+  if (onlineState.active && gameState.turn !== onlineState.playerNum && !isShooting) {
+    // 1) Aplicamos exactamente la misma velocidad de giro en tiempo real
+    if (onlineState.remoteAimDir !== 0) {
+      const remoteSpeed = onlineState.remoteAimFast ? 1.85 : 1.1;
+      setAimAngle(aimAngle + onlineState.remoteAimDir * remoteSpeed * dt);
+    } else if (remoteTargetAimAngle !== null) {
+      // 2) Al soltar el botón, clavamos el ángulo exacto recibido
+      const diff = remoteTargetAimAngle - aimAngle;
+      if (Math.abs(diff) < 0.003) {
+        setAimAngle(remoteTargetAimAngle);
+      } else {
+        setAimAngle(aimAngle + diff * (1 - Math.exp(-25 * rawDt)));
+      }
     }
   }
   updateCue(dt, stopped && !gameState.gameOver, !!(keysPressed["ArrowDown"] || touchBrakeActive));
