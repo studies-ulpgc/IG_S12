@@ -76,6 +76,9 @@ let isTouchDevice = "ontouchstart" in window || navigator.maxTouchPoints > 0;
 let confettiParticles = [];
 let victoryOrbitAngle = 0;
 let lastCollisionSoundTime = 0;
+let lastSentAimAngle = null;
+let lastSentAimPower = null;
+let lastSentTurbo = null;
 let lastBallSyncTime = 0;
 
 let introOrbitAngle = 0;
@@ -1027,15 +1030,16 @@ function setupControls() {
           }
           b.scale.set(1, 1, 1);
 
-          const body = b.userData.physicsBody;
-          const t = new AmmoLib.btTransform();
-          t.setIdentity();
-
           if (msg.final) {
+            b.userData.netTargetPos = null;
+            b.userData.netTargetQuat = null;
             b.position.set(bData.x, bData.y, bData.z);
             if (bData.qx !== undefined) {
               b.quaternion.set(bData.qx, bData.qy, bData.qz, bData.qw);
             }
+            const body = b.userData.physicsBody;
+            const t = new AmmoLib.btTransform();
+            t.setIdentity();
             t.setOrigin(new AmmoLib.btVector3(bData.x, bData.y, bData.z));
             if (bData.qx !== undefined) {
               t.setRotation(new AmmoLib.btQuaternion(bData.qx, bData.qy, bData.qz, bData.qw));
@@ -1044,12 +1048,12 @@ function setupControls() {
             body.setLinearVelocity(new AmmoLib.btVector3(0, 0, 0));
             body.setAngularVelocity(new AmmoLib.btVector3(0, 0, 0));
           } else {
-            b.position.lerp(new THREE.Vector3(bData.x, bData.y, bData.z), 0.45);
+            if (!b.userData.netTargetPos) b.userData.netTargetPos = new THREE.Vector3();
+            b.userData.netTargetPos.set(bData.x, bData.y, bData.z);
             if (bData.qx !== undefined) {
-              b.quaternion.slerp(new THREE.Quaternion(bData.qx, bData.qy, bData.qz, bData.qw), 0.45);
+              if (!b.userData.netTargetQuat) b.userData.netTargetQuat = new THREE.Quaternion();
+              b.userData.netTargetQuat.set(bData.qx, bData.qy, bData.qz, bData.qw);
             }
-            t.setOrigin(new AmmoLib.btVector3(b.position.x, b.position.y, b.position.z));
-            body.setWorldTransform(t);
           }
         });
       } else if (msg.type === "sync_state" && !onlineState.isHost) {
@@ -1421,9 +1425,17 @@ function animate(timestamp, frame) {
     : (areAllBallsStopped() && !isShooting);
 
   if (onlineState.active && onlineState.connected && gameState.turn === onlineState.playerNum) {
-    sendOnlineMessage({ type: "turbo", active: localTurbo });
+    if (localTurbo !== lastSentTurbo) {
+      lastSentTurbo = localTurbo;
+      sendOnlineMessage({ type: "turbo", active: localTurbo });
+    }
     if (stopped && !isShooting) {
-      sendOnlineMessage({ type: "aim", angle: aimAngle, power: isCharging ? getChargePower() : 0 });
+      const curPow = isCharging ? getChargePower() : 0;
+      if (aimAngle !== lastSentAimAngle || curPow !== lastSentAimPower) {
+        lastSentAimAngle = aimAngle;
+        lastSentAimPower = curPow;
+        sendOnlineMessage({ type: "aim", angle: aimAngle, power: curPow });
+      }
     }
   }
 
@@ -1458,21 +1470,34 @@ function animate(timestamp, frame) {
 
       if (areAllBallsStopped()) break;
     }
-  } else if (!isARSession && onlineState.remoteMoving && cameraMode === 1 && cueBall && !cueBall.userData.ballInfo.pocketed) {
-    const followPos = new THREE.Vector3(
-      cueBall.position.x - Math.cos(aimAngle) * 4.5,
-      3.4,
-      cueBall.position.z - Math.sin(aimAngle) * 4.5
-    );
-    camera.position.lerp(followPos, 0.08);
-    controls.target.lerp(cueBall.position, 0.15);
-    camera.lookAt(controls.target);
+  } else {
+    // Interpolación suave a 60 FPS en el Jugador 2
+    for (const b of balls) {
+      if (b.userData.ballInfo.pocketed) continue;
+      if (b.userData.netTargetPos) {
+        b.position.lerp(b.userData.netTargetPos, 0.35);
+      }
+      if (b.userData.netTargetQuat) {
+        b.quaternion.slerp(b.userData.netTargetQuat, 0.35);
+      }
+    }
+
+    if (!isARSession && onlineState.remoteMoving && cameraMode === 1 && cueBall && !cueBall.userData.ballInfo.pocketed) {
+      const followPos = new THREE.Vector3(
+        cueBall.position.x - Math.cos(aimAngle) * 4.5,
+        3.4,
+        cueBall.position.z - Math.sin(aimAngle) * 4.5
+      );
+      camera.position.lerp(followPos, 0.08);
+      controls.target.lerp(cueBall.position, 0.15);
+      camera.lookAt(controls.target);
+    }
   }
 
   if (onlineState.active && onlineState.isHost && !stopped) {
     sendOnlineMessage({ type: "moving", active: true });
     const now = performance.now();
-    if (now - lastBallSyncTime >= 50) {
+    if (now - lastBallSyncTime >= 25) {
       lastBallSyncTime = now;
       sendOnlineMessage({
         type: "sync_balls",
