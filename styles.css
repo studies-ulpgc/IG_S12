@@ -817,38 +817,6 @@ canvas {
   }
 }
 
-/* --- Ventana flotante Picture-in-Picture (PiP) --- */
-.pip-frame {
-  position: fixed;
-  border: 2.5px solid #38bdf8;
-  border-radius: 12px;
-  background: #0f172a;
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.45);
-  pointer-events: none;
-  z-index: 18;
-  overflow: hidden;
-}
-
-.pip-frame canvas {
-  width: 100% !important;
-  height: 100% !important;
-  display: block;
-}
-
-.pip-label {
-  position: absolute;
-  top: 6px;
-  left: 8px;
-  background: rgba(15, 23, 42, 0.82);
-  color: #f8fafc;
-  font-size: 10px;
-  font-weight: 800;
-  padding: 2px 8px;
-  border-radius: 999px;
-  letter-spacing: 0.3px;
-  z-index: 2;
-}
-
 /* --- Multijugador Online --- */
 .online-mode-btn {
   border-color: #bae6fd;
@@ -884,19 +852,64 @@ canvas {
   flex: 1;
 }
 
-.pip-rot-btn {
+/* --- Ventana flotante Picture-in-Picture (PiP) --- */
+.pip-wrapper {
+  position: fixed;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  z-index: 18;
+  pointer-events: none;
+}
+
+.pip-frame {
+  position: relative;
+  border: 2.5px solid #38bdf8;
+  border-radius: 12px;
+  background: #0f172a;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.45);
+  overflow: hidden;
+}
+
+.pip-frame canvas {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+
+.pip-label {
   position: absolute;
-  top: 4px;
-  right: 6px;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 1.5px solid #38bdf8;
-  background: rgba(15, 23, 42, 0.9);
+  top: 6px;
+  left: 8px;
+  background: rgba(15, 23, 42, 0.82);
   color: #f8fafc;
-  font-size: 12px;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  letter-spacing: 0.3px;
+  z-index: 2;
+}
+
+.pip-rot-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid #38bdf8;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  font-size: 15px;
   font-weight: 900;
   cursor: pointer;
   pointer-events: auto;
-  z-index: 3;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.pip-rot-btn:active {
+  background: #0284c7;
+  transform: scale(0.92);
 }

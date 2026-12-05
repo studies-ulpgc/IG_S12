@@ -990,7 +990,7 @@ function setupControls() {
       rotBtn.classList.toggle("hidden", pipMode !== 1);
     }
     if (pipMode === 0) {
-      document.getElementById("pip-frame")?.classList.add("hidden");
+      document.getElementById("pip-wrapper")?.classList.add("hidden");
     }
   });
 
@@ -1349,6 +1349,7 @@ function respawnCueBallIfPocketed() {
 }
 
 function renderPipView() {
+  const wrapperEl = document.getElementById("pip-wrapper");
   const frameEl = document.getElementById("pip-frame");
   const labelEl = document.getElementById("pip-label");
 
@@ -1359,11 +1360,11 @@ function renderPipView() {
     (!isARSession || arPlaced);
 
   if (!shouldShow || !pipCamera || !pipRenderer) {
-    frameEl?.classList.add("hidden");
+    wrapperEl?.classList.add("hidden");
     return;
   }
 
-  frameEl?.classList.remove("hidden");
+  wrapperEl?.classList.remove("hidden");
   if (labelEl) {
     labelEl.textContent = pipMode === 1 ? "Vista Cenital" : "Vista Bola Blanca";
   }
@@ -1372,24 +1373,27 @@ function renderPipView() {
   const winH = window.innerHeight;
   const isPortrait = winH > winW;
 
-  // Proporción fija 16:10 (o 10:16 si está rotada)
-  const aspect = pipMode === 1 && pipRotated ? 10 / 16 : 16 / 10;
+  const isVerticalPip = pipMode === 1 && pipRotated;
+  const aspect = isVerticalPip ? 10 / 16 : 16 / 10;
   let pipW, pipH;
+
   if (isPortrait) {
-    pipW = pipRotated ? 76 : Math.round(Math.min(winW * 0.28, 112));
+    // En horizontal recupera su tamaño grande de antes; en vertical es más estrecho y compacto
+    pipW = isVerticalPip ? 86 : Math.round(Math.min(winW * 0.40, 154));
     pipH = Math.round(pipW / aspect);
   } else {
-    pipW = pipRotated ? 145 : Math.round(Math.min(winW * 0.24, 260));
+    pipW = isVerticalPip ? 145 : Math.round(Math.min(winW * 0.24, 260));
     pipH = Math.round(pipW / aspect);
   }
 
-  // Debajo de la barra de acciones superior para que no tape ningún botón
   const marginLeft = 10;
   const marginTop = isPortrait ? 126 : 84;
 
+  if (wrapperEl) {
+    wrapperEl.style.left = `${marginLeft}px`;
+    wrapperEl.style.top = `${marginTop}px`;
+  }
   if (frameEl) {
-    frameEl.style.left = `${marginLeft}px`;
-    frameEl.style.top = `${marginTop}px`;
     frameEl.style.width = `${pipW}px`;
     frameEl.style.height = `${pipH}px`;
   }
@@ -1492,7 +1496,7 @@ function animate(timestamp, frame) {
   const dt = isTurbo ? rawDt * 2.5 : rawDt;
   const isClientOnline = onlineState.active && !onlineState.isHost;
   const stopped = isClientOnline
-    ? (!onlineState.remoteMoving && !isShooting)
+    ? (!onlineState.remoteMoving && !isShooting && areAllBallsStopped())
     : (areAllBallsStopped() && !isShooting);
 
   if (onlineState.active && onlineState.connected && gameState.turn === onlineState.playerNum) {
@@ -1503,8 +1507,9 @@ function animate(timestamp, frame) {
     if (stopped && !isShooting) {
       const curPow = isCharging ? getChargePower() : 0;
       const nowAim = performance.now();
-      if ((aimAngle !== lastSentAimAngle || curPow !== lastSentAimPower) && nowAim - lastAimSendTime >= 25) {
-        lastSentAimAngle = aimAngle;
+      const roundedAngle = Math.round(aimAngle * 1000) / 1000;
+      if ((roundedAngle !== lastSentAimAngle || curPow !== lastSentAimPower) && nowAim - lastAimSendTime >= 45) {
+        lastSentAimAngle = roundedAngle;
         lastSentAimPower = curPow;
         lastAimSendTime = nowAim;
         sendOnlineMessage({ type: "aim", angle: aimAngle, power: curPow });
@@ -1513,7 +1518,12 @@ function animate(timestamp, frame) {
   }
 
   if (!isShooting && canLocalPlayerAct()) {
-    const turnSpeed = keysPressed["ShiftLeft"] || keysPressed["ShiftRight"] ? 2.4 : 1.1;
+    const turnSpeed =
+      keysPressed["ShiftLeft"] || keysPressed["ShiftRight"]
+        ? 2.4
+        : touchAimDir !== 0
+          ? 1.55
+          : 1.1;
     if (keysPressed["ArrowLeft"] || touchAimDir === -1) setAimAngle(aimAngle - turnSpeed * dt);
     if (keysPressed["ArrowRight"] || touchAimDir === 1) setAimAngle(aimAngle + turnSpeed * dt);
   }
@@ -1544,11 +1554,21 @@ function animate(timestamp, frame) {
       if (areAllBallsStopped()) break;
     }
   } else {
-    // Interpolación suave a 60 FPS en el Jugador 2
+    // Física local + corrección suave del Host para choques inmediatos en AR/Online
+    if (onlineState.remoteMoving || isShooting || !areAllBallsStopped()) {
+      updatePhysics(rawDt);
+      checkBallCollisionsAudio();
+    }
     for (const b of balls) {
       if (b.userData.ballInfo.pocketed) continue;
       if (b.userData.netTargetPos) {
         b.position.lerp(b.userData.netTargetPos, 0.35);
+        const body = b.userData.physicsBody;
+        if (body) {
+          const t = body.getWorldTransform();
+          t.setOrigin(new AmmoLib.btVector3(b.position.x, b.position.y, b.position.z));
+          body.setWorldTransform(t);
+        }
       }
       if (b.userData.netTargetQuat) {
         b.quaternion.slerp(b.userData.netTargetQuat, 0.35);
@@ -1696,7 +1716,13 @@ function animate(timestamp, frame) {
 
   TWEEN.update();
   if (onlineState.active && gameState.turn !== onlineState.playerNum && remoteTargetAimAngle !== null && !isShooting) {
-    setAimAngle(THREE.MathUtils.lerp(aimAngle, remoteTargetAimAngle, 0.45));
+    const diff = remoteTargetAimAngle - aimAngle;
+    if (Math.abs(diff) < 0.004) {
+      setAimAngle(remoteTargetAimAngle);
+    } else {
+      const smooth = 1 - Math.exp(-22 * rawDt);
+      setAimAngle(aimAngle + diff * smooth);
+    }
   }
   updateCue(dt, stopped && !gameState.gameOver, !!(keysPressed["ArrowDown"] || touchBrakeActive));
   updateMobileControlsVisibility();

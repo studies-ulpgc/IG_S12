@@ -244,14 +244,13 @@ export function releaseShot(customPower = null) {
       cueMesh.position.x = obj.x;
     })
     .onComplete(() => {
-      if (!onlineState.active || onlineState.isHost) {
-        const body = cueBall.userData.physicsBody;
-        body.activate();
-        const impulseStrength = 0.55 + finalPower * 4.3;
-        const vx = Math.cos(aimAngle) * impulseStrength;
-        const vz = Math.sin(aimAngle) * impulseStrength;
-        body.applyCentralImpulse(new AmmoLib.btVector3(vx, 0, vz));
-      }
+      const body = cueBall.userData.physicsBody;
+      body.activate();
+      const impulseStrength = 0.55 + finalPower * 4.3;
+      const vx = Math.cos(aimAngle) * impulseStrength;
+      const vz = Math.sin(aimAngle) * impulseStrength;
+      body.applyCentralImpulse(new AmmoLib.btVector3(vx, 0, vz));
+
       playCueHitSound(finalPower);
 
       cueMesh.position.x = -(BALL_RADIUS + 0.12);
