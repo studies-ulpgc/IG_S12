@@ -194,7 +194,15 @@ async function init() {
   lampLight.position.set(0, 10, 2);
   lampLight.castShadow = true;
   lampLight.shadow.mapSize.set(2048, 2048);
+  lampLight.shadow.camera.near = 0.5;
+  lampLight.shadow.camera.far = 25;
+  lampLight.shadow.camera.left = -6;
+  lampLight.shadow.camera.right = 6;
+  lampLight.shadow.camera.top = 6;
+  lampLight.shadow.camera.bottom = -6;
+  lampLight.shadow.bias = -0.0005;
   worldGroup.add(lampLight);
+  worldGroup.add(lampLight.target);
 
   await initPhysics();
   // Construimos todo dentro de worldGroup para poder escalarlo y moverlo en AR
@@ -289,20 +297,6 @@ function setupWebXR() {
     document.getElementById("btn-ar-scale")?.classList.add("hidden");
     document.getElementById("btn-ar-place")?.classList.add("hidden");
     setCameraMode(1);
-  });
-
-  arController.addEventListener("selectstart", () => {
-    if (!isARSession || !arPlaced) return;
-    if (canLocalPlayerAct() && areAllBallsStopped() && !isCharging && !isShooting) {
-      saveTurnSnapshot();
-      startCharge();
-    }
-  });
-  arController.addEventListener("selectend", () => {
-    if (!isARSession || !arPlaced) return;
-    if (isCharging && canLocalPlayerAct()) {
-      releaseShot();
-    }
   });
 }
 
@@ -993,10 +987,16 @@ function setupControls() {
           b.userData.ballInfo.pocketed = bData.pocketed;
           b.visible = !bData.pocketed;
           b.position.set(bData.x, bData.y, bData.z);
+          if (bData.qx !== undefined) {
+            b.quaternion.set(bData.qx, bData.qy, bData.qz, bData.qw);
+          }
           const body = b.userData.physicsBody;
           const t = new AmmoLib.btTransform();
           t.setIdentity();
           t.setOrigin(new AmmoLib.btVector3(bData.x, bData.y, bData.z));
+          if (bData.qx !== undefined) {
+            t.setRotation(new AmmoLib.btQuaternion(bData.qx, bData.qy, bData.qz, bData.qw));
+          }
           body.setWorldTransform(t);
           body.setLinearVelocity(new AmmoLib.btVector3(0, 0, 0));
           body.setAngularVelocity(new AmmoLib.btVector3(0, 0, 0));
@@ -1403,6 +1403,10 @@ function animate(timestamp, frame) {
         x: b.position.x,
         y: b.position.y,
         z: b.position.z,
+        qx: b.quaternion.x,
+        qy: b.quaternion.y,
+        qz: b.quaternion.z,
+        qw: b.quaternion.w,
         pocketed: b.userData.ballInfo.pocketed,
       })),
     });
