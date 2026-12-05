@@ -123,6 +123,16 @@ function canLocalPlayerAct() {
   return true;
 }
 
+function canUseTurbo() {
+  if (gameState.gameOver || isPaused || isStartModalOpen()) return false;
+  if (isARSession && !arPlaced) return false;
+  if (gameState.mode === "bot") return true;
+  if (onlineState.active && (!onlineState.connected || gameState.turn !== onlineState.playerNum)) {
+    return false;
+  }
+  return true;
+}
+
 function updateMobileControlsVisibility() {
   const panel = document.getElementById("mobile-controls");
   if (!panel) return;
@@ -142,7 +152,7 @@ function updateMobileControlsVisibility() {
   // El Turbo solo se permite si es tu turno (o en práctica / vs bot cuando es tu turno)
   const turboBtn = document.getElementById("btn-touch-turbo");
   if (turboBtn) {
-    turboBtn.classList.toggle("hidden", !canAct);
+    turboBtn.classList.toggle("hidden", !canUseTurbo());
     turboBtn.classList.toggle("active", touchTurboActive);
   }
 
@@ -290,15 +300,20 @@ function setupWebXR() {
     arPlaced = false;
     hitTestSourceInitialized = false;
     hitTestSource = null;
-    reticle.visible = false;
-    arHintEl.classList.add("hidden");
+    if (reticle) reticle.visible = false;
+    arHintEl?.classList.add("hidden");
 
-    // Restauramos escena de escritorio
+    // Restauramos escena, cámara y viewport de escritorio
     scene.background = new THREE.Color(0x141820);
     worldGroup.visible = true;
     worldGroup.position.set(0, 0, 0);
     worldGroup.rotation.set(0, 0, 0);
     worldGroup.scale.setScalar(1);
+
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    controls.enabled = true;
 
     document.getElementById("btn-cam-1")?.classList.remove("hidden");
     document.getElementById("btn-cam-2")?.classList.remove("hidden");
@@ -306,7 +321,12 @@ function setupWebXR() {
     document.getElementById("btn-cam-3")?.classList.remove("hidden");
     document.getElementById("btn-ar-scale")?.classList.add("hidden");
     document.getElementById("btn-ar-place")?.classList.add("hidden");
-    setCameraMode(1);
+
+    setCameraMode(cameraMode || 1);
+
+    if (onlineState.active && !onlineState.isHost) {
+      sendOnlineMessage({ type: "request_sync" });
+    }
   });
 }
 
@@ -721,21 +741,44 @@ function setCameraMode(mode) {
 function setupControls() {
   // --- Controles táctiles ---
   const aimPad = document.getElementById("mobile-aim-pad");
+  const aimKnob = document.getElementById("aim-knob");
   let lastTouchX = null;
 
   if (aimPad) {
+    const updateKnob = (clientX, clientY) => {
+      if (!aimKnob) return;
+      const rect = aimPad.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const maxR = rect.width * 0.28;
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) {
+        dx = (dx / dist) * maxR;
+        dy = (dy / dist) * maxR;
+      }
+      aimKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+    };
+
     aimPad.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
       lastTouchX = e.clientX;
       aimPad.setPointerCapture(e.pointerId);
+      updateKnob(e.clientX, e.clientY);
     });
     aimPad.addEventListener("pointermove", (e) => {
-      if (lastTouchX === null || !canLocalPlayerAct() || !areAllBallsStopped() || isShooting) return;
+      if (lastTouchX === null) return;
+      updateKnob(e.clientX, e.clientY);
+      if (!canLocalPlayerAct() || !areAllBallsStopped() || isShooting) return;
       const dx = e.clientX - lastTouchX;
       lastTouchX = e.clientX;
       setAimAngle(aimAngle + dx * 0.0085);
     });
-    const endAimTouch = () => { lastTouchX = null; };
+    const endAimTouch = () => {
+      lastTouchX = null;
+      if (aimKnob) aimKnob.style.transform = "translate(0px, 0px)";
+    };
     aimPad.addEventListener("pointerup", endAimTouch);
     aimPad.addEventListener("pointercancel", endAimTouch);
   }
@@ -780,7 +823,7 @@ function setupControls() {
 
   document.getElementById("btn-touch-turbo")?.addEventListener("pointerdown", (e) => {
     e.stopPropagation();
-    if (!canLocalPlayerAct()) return;
+    if (!canUseTurbo()) return;
     touchTurboActive = !touchTurboActive;
   });
 
@@ -894,7 +937,20 @@ function setupControls() {
     }
   });
   document.getElementById("btn-surrender").addEventListener("click", () => {
-    if (isBotTurn() || gameState.gameOver) return;
+    if (gameState.gameOver) return;
+    if (gameState.mode === "bot") {
+      const res = {
+        event: "win",
+        winner: 2,
+        reason: "Jugador 1 se ha rendido ante el Bot",
+      };
+      gameState.gameOver = true;
+      gameState.winner = 2;
+      updateHUD(res.reason);
+      playAwwSound();
+      showGameOverModal(res, "☠️");
+      return;
+    }
 
     if (onlineState.active) {
       const loser = onlineState.playerNum;
@@ -939,7 +995,7 @@ function setupControls() {
     const btn = document.getElementById("btn-pip-mode");
     const rotBtn = document.getElementById("btn-pip-rot");
     if (btn) {
-      btn.textContent = pipMode === 0 ? "👁️ PiP: Off" : pipMode === 1 ? "👁️ PiP: Cenital" : "👁️ PiP: Bola";
+      btn.textContent = pipMode === 0 ? "PiP: Off" : pipMode === 1 ? " PiP: Cenital" : " PiP: Bola";
       btn.classList.toggle("active", pipMode !== 0);
     }
     if (rotBtn) {
@@ -1309,12 +1365,12 @@ function renderPipView() {
 
   // Proporción fija 16:10 (o 10:16 si está rotada)
   const aspect = pipMode === 1 && pipRotated ? 10 / 16 : 16 / 10;
-  const pipW = Math.round(isPortrait ? Math.min(winW * 0.44, 185) : Math.min(winW * 0.25, 290));
+  const pipW = Math.round(isPortrait ? Math.min(winW * 0.32, 135) : Math.min(winW * 0.25, 290));
   const pipH = Math.round(pipW / aspect);
 
   // Debajo de la barra de acciones superior para que no tape ningún botón
-  const marginLeft = 12;
-  const marginTop = isPortrait ? 114 : 84;
+  const marginLeft = 10;
+  const marginTop = isPortrait ? 126 : 84;
 
   if (frameEl) {
     frameEl.style.left = `${marginLeft}px`;
@@ -1411,10 +1467,10 @@ function animate(timestamp, frame) {
     return;
   }
 
-  if (!canLocalPlayerAct()) {
+  if (!canUseTurbo()) {
     touchTurboActive = false;
   }
-  const localTurbo = canLocalPlayerAct() && (!!keysPressed["Enter"] || touchTurboActive);
+  const localTurbo = canUseTurbo() && (!!keysPressed["Enter"] || touchTurboActive);
   const isTurbo = onlineState.active
     ? (gameState.turn === onlineState.playerNum ? localTurbo : onlineState.remoteTurbo)
     : localTurbo;
