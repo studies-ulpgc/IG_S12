@@ -131,7 +131,10 @@ function updateMobileControlsVisibility() {
   if (!showPanel) return;
 
   const canAct = canLocalPlayerAct();
-  const stopped = areAllBallsStopped() && !isShooting;
+  const isClientOnline = onlineState.active && !onlineState.isHost;
+  const stopped = isClientOnline
+    ? (!onlineState.remoteMoving && !isShooting)
+    : (areAllBallsStopped() && !isShooting);
 
   // El Turbo solo se permite si es tu turno (o en práctica / vs bot cuando es tu turno)
   const turboBtn = document.getElementById("btn-touch-turbo");
@@ -1006,7 +1009,10 @@ function setupControls() {
         });
       } else if (msg.type === "shot") {
         setRemotePower(0);
-        if (onlineState.isHost) saveTurnSnapshot();
+        if (onlineState.isHost) {
+          saveTurnSnapshot();
+          sendOnlineMessage({ type: "moving", active: true });
+        }
         applyRemoteChargeAndShot(msg.angle, msg.power);
       } else if (msg.type === "sync_balls" && !onlineState.isHost) {
         msg.balls.forEach((bData, idx) => {
@@ -1015,19 +1021,21 @@ function setupControls() {
           b.userData.ballInfo.pocketed = bData.pocketed;
           b.visible = !bData.pocketed;
 
+          if (b.userData.pocketTweens) {
+            b.userData.pocketTweens.forEach((tw) => tw.stop());
+            b.userData.pocketTweens = null;
+          }
+          b.scale.set(1, 1, 1);
+
+          const body = b.userData.physicsBody;
+          const t = new AmmoLib.btTransform();
+          t.setIdentity();
+
           if (msg.final) {
-            if (b.userData.pocketTweens) {
-              b.userData.pocketTweens.forEach((tw) => tw.stop());
-              b.userData.pocketTweens = null;
-            }
-            b.scale.set(1, 1, 1);
             b.position.set(bData.x, bData.y, bData.z);
             if (bData.qx !== undefined) {
               b.quaternion.set(bData.qx, bData.qy, bData.qz, bData.qw);
             }
-            const body = b.userData.physicsBody;
-            const t = new AmmoLib.btTransform();
-            t.setIdentity();
             t.setOrigin(new AmmoLib.btVector3(bData.x, bData.y, bData.z));
             if (bData.qx !== undefined) {
               t.setRotation(new AmmoLib.btQuaternion(bData.qx, bData.qy, bData.qz, bData.qw));
@@ -1036,16 +1044,25 @@ function setupControls() {
             body.setLinearVelocity(new AmmoLib.btVector3(0, 0, 0));
             body.setAngularVelocity(new AmmoLib.btVector3(0, 0, 0));
           } else {
-            // En movimiento: corrección suave sin frenar los 60 FPS locales
-            b.position.lerp(new THREE.Vector3(bData.x, bData.y, bData.z), 0.35);
+            b.position.lerp(new THREE.Vector3(bData.x, bData.y, bData.z), 0.45);
             if (bData.qx !== undefined) {
-              b.quaternion.slerp(new THREE.Quaternion(bData.qx, bData.qy, bData.qz, bData.qw), 0.35);
+              b.quaternion.slerp(new THREE.Quaternion(bData.qx, bData.qy, bData.qz, bData.qw), 0.45);
             }
+            t.setOrigin(new AmmoLib.btVector3(b.position.x, b.position.y, b.position.z));
+            body.setWorldTransform(t);
           }
         });
       } else if (msg.type === "sync_state" && !onlineState.isHost) {
         onlineState.remoteMoving = false;
+        wasMoving = false;
         setRemotePower(0);
+        balls.forEach((b) => {
+          const body = b.userData.physicsBody;
+          if (body) {
+            body.setLinearVelocity(new AmmoLib.btVector3(0, 0, 0));
+            body.setAngularVelocity(new AmmoLib.btVector3(0, 0, 0));
+          }
+        });
         Object.assign(gameState, msg.state);
         updateHUD(msg.banner);
         if (msg.announcement) showWiiAnnouncement(msg.announcement);
@@ -1394,11 +1411,11 @@ function animate(timestamp, frame) {
     touchTurboActive = false;
   }
   const localTurbo = canLocalPlayerAct() && (!!keysPressed["Enter"] || touchTurboActive);
-  const isTurbo = onlineState.active
-    ? (gameState.turn === onlineState.playerNum ? localTurbo : onlineState.remoteTurbo)
-    : localTurbo;
   const dt = isTurbo ? rawDt * 2.5 : rawDt;
-  const stopped = areAllBallsStopped() && !isShooting;
+  const isClientOnline = onlineState.active && !onlineState.isHost;
+  const stopped = isClientOnline
+    ? (!onlineState.remoteMoving && !isShooting)
+    : (areAllBallsStopped() && !isShooting);
 
   if (onlineState.active && onlineState.connected && gameState.turn === onlineState.playerNum) {
     sendOnlineMessage({ type: "turbo", active: localTurbo });
@@ -1414,31 +1431,39 @@ function animate(timestamp, frame) {
   }
 
   const simSteps = !stopped && isTurbo ? 4 : 1;
-  for (let s = 0; s < simSteps; s++) {
-    updatePhysics(rawDt);
+  if (!isClientOnline) {
+    for (let s = 0; s < simSteps; s++) {
+      updatePhysics(rawDt);
 
-    if (!onlineState.active || onlineState.isHost) {
       for (const ballNumber of getCueBallContacts()) {
         registerFirstBallHit(ballNumber);
       }
       checkPockets();
       checkOutOfBounds();
+      checkBallCollisionsAudio();
+
+      if (!isARSession && !areAllBallsStopped() && cameraMode === 1 && cueBall && !cueBall.userData.ballInfo.pocketed) {
+        const followPos = new THREE.Vector3(
+          cueBall.position.x - Math.cos(aimAngle) * 4.5,
+          3.4,
+          cueBall.position.z - Math.sin(aimAngle) * 4.5
+        );
+        camera.position.lerp(followPos, 0.08);
+        controls.target.lerp(cueBall.position, 0.15);
+        camera.lookAt(controls.target);
+      }
+
+      if (areAllBallsStopped()) break;
     }
-
-    checkBallCollisionsAudio();
-
-    if (!isARSession && !areAllBallsStopped() && cameraMode === 1 && cueBall && !cueBall.userData.ballInfo.pocketed) {
-      const followPos = new THREE.Vector3(
-        cueBall.position.x - Math.cos(aimAngle) * 4.5,
-        3.4,
-        cueBall.position.z - Math.sin(aimAngle) * 4.5
-      );
-      camera.position.lerp(followPos, 0.08);
-      controls.target.lerp(cueBall.position, 0.15);
-      camera.lookAt(controls.target);
-    }
-
-    if (areAllBallsStopped()) break;
+  } else if (!isARSession && onlineState.remoteMoving && cameraMode === 1 && cueBall && !cueBall.userData.ballInfo.pocketed) {
+    const followPos = new THREE.Vector3(
+      cueBall.position.x - Math.cos(aimAngle) * 4.5,
+      3.4,
+      cueBall.position.z - Math.sin(aimAngle) * 4.5
+    );
+    camera.position.lerp(followPos, 0.08);
+    controls.target.lerp(cueBall.position, 0.15);
+    camera.lookAt(controls.target);
   }
 
   if (onlineState.active && onlineState.isHost && !stopped) {
