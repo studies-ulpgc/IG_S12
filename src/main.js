@@ -761,47 +761,6 @@ function setupControls() {
   };
   bindAimBtn("btn-aim-left", -1);
   bindAimBtn("btn-aim-right", 1);
-  const aimKnob = document.getElementById("aim-knob");
-  let lastTouchX = null;
-
-  if (aimPad) {
-    const updateKnob = (clientX, clientY) => {
-      if (!aimKnob) return;
-      const rect = aimPad.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const maxR = rect.width * 0.28;
-      let dx = clientX - cx;
-      let dy = clientY - cy;
-      const dist = Math.hypot(dx, dy);
-      if (dist > maxR) {
-        dx = (dx / dist) * maxR;
-        dy = (dy / dist) * maxR;
-      }
-      aimKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-    };
-
-    aimPad.addEventListener("pointerdown", (e) => {
-      e.stopPropagation();
-      lastTouchX = e.clientX;
-      aimPad.setPointerCapture(e.pointerId);
-      updateKnob(e.clientX, e.clientY);
-    });
-    aimPad.addEventListener("pointermove", (e) => {
-      if (lastTouchX === null) return;
-      updateKnob(e.clientX, e.clientY);
-      if (!canLocalPlayerAct() || !areAllBallsStopped() || isShooting) return;
-      const dx = e.clientX - lastTouchX;
-      lastTouchX = e.clientX;
-      setAimAngle(aimAngle + dx * 0.0085);
-    });
-    const endAimTouch = () => {
-      lastTouchX = null;
-      if (aimKnob) aimKnob.style.transform = "translate(0px, 0px)";
-    };
-    aimPad.addEventListener("pointerup", endAimTouch);
-    aimPad.addEventListener("pointercancel", endAimTouch);
-  }
 
   const shootBtn = document.getElementById("btn-touch-shoot");
   if (shootBtn) {
@@ -1009,6 +968,7 @@ function setupControls() {
     restartMatch(gameState.mode, gameState.botDifficulty);
   });
   document.getElementById("btn-toggle-practice").addEventListener("click", () => {
+    if (onlineState.active) disconnectOnline();
     if (startModal) {
       document.getElementById("gameover-modal").classList.add("hidden");
       startModal.classList.remove("hidden");
@@ -1128,15 +1088,6 @@ function setupControls() {
           }
 
           b.visible = true;
-          if (b.userData.pocketTweens) {
-            b.userData.pocketTweens.forEach((tw) => tw.stop());
-            b.userData.pocketTweens = null;
-          }
-          b.scale.set(1, 1, 1);
-          if (!b) return;
-          b.userData.ballInfo.pocketed = bData.pocketed;
-          b.visible = !bData.pocketed;
-
           if (b.userData.pocketTweens) {
             b.userData.pocketTweens.forEach((tw) => tw.stop());
             b.userData.pocketTweens = null;
