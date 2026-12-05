@@ -76,6 +76,7 @@ let isTouchDevice = "ontouchstart" in window || navigator.maxTouchPoints > 0;
 let confettiParticles = [];
 let victoryOrbitAngle = 0;
 let lastCollisionSoundTime = 0;
+let lastBallSyncTime = 0;
 
 let introOrbitAngle = 0;
 let isPaused = false;
@@ -1454,23 +1455,6 @@ function animate(timestamp, frame) {
         })),
       });
     }
-  }
-
-  if (onlineState.active && onlineState.isHost && !stopped) {
-    sendOnlineMessage({ type: "moving", active: true });
-    sendOnlineMessage({
-      type: "sync_balls",
-      balls: balls.map((b) => ({
-        x: b.position.x,
-        y: b.position.y,
-        z: b.position.z,
-        qx: b.quaternion.x,
-        qy: b.quaternion.y,
-        qz: b.quaternion.z,
-        qw: b.quaternion.w,
-        pocketed: b.userData.ballInfo.pocketed,
-      })),
-    });
   }
 
   if (stopped && wasMoving) {
