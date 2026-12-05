@@ -12,15 +12,43 @@ export const onlineState = {
 
 let peer = null;
 let conn = null;
+let keepAliveTimer = null;
 let callbacks = {};
+
+// Configuración ICE con STUN + TURN para atravesar redes móviles (CGNAT / 4G / 5G)
+const PEER_CONFIG = {
+  debug: 1,
+  config: {
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:global.stun.twilio.com:3478" },
+      {
+        urls: "turn:openrelay.metered.ca:80",
+        username: "openrelayproject",
+        credential: "openrelayproject",
+      },
+      {
+        urls: "turn:openrelay.metered.ca:443",
+        username: "openrelayproject",
+        credential: "openrelayproject",
+      },
+      {
+        urls: "turn:openrelay.metered.ca:443?transport=tcp",
+        username: "openrelayproject",
+        credential: "openrelayproject",
+      },
+    ],
+  },
+};
 
 export function initOnlineCallbacks(cbs) {
   callbacks = cbs;
 }
 
 function generateRoomCode() {
-  const num = Math.floor(1000 + Math.random() * 9000);
-  return `billar-ar-${num}`;
+  const rand = Math.random().toString(36).substring(2, 8).toUpperCase();
+  return `billar-ar-${rand}`;
 }
 
 export function getRoomFromURL() {
@@ -38,6 +66,22 @@ function setRoomInURL(code) {
   window.history.replaceState({}, "", url.toString());
 }
 
+function startKeepAlive() {
+  stopKeepAlive();
+  keepAliveTimer = setInterval(() => {
+    if (conn && conn.open) {
+      conn.send({ type: "ping" });
+    }
+  }, 4000);
+}
+
+function stopKeepAlive() {
+  if (keepAliveTimer) {
+    clearInterval(keepAliveTimer);
+    keepAliveTimer = null;
+  }
+}
+
 export function hostOnlineRoom() {
   disconnectOnline();
   const code = generateRoomCode();
@@ -50,14 +94,13 @@ export function hostOnlineRoom() {
   onlineState.remoteMoving = false;
 
   setRoomInURL(code);
-
   const shareUrl = window.location.href;
   callbacks.onWaitingForGuest?.(shareUrl, code);
 
-  peer = new Peer(code);
+  peer = new Peer(code, PEER_CONFIG);
 
   peer.on("connection", (incomingConn) => {
-    if (conn) {
+    if (conn && conn.open) {
       incomingConn.close();
       return;
     }
@@ -66,7 +109,7 @@ export function hostOnlineRoom() {
   });
 
   peer.on("error", (err) => {
-    callbacks.onError?.(`Error de conexión: ${err.type || err.message}`);
+    callbacks.onError?.(`Error de sala (${err.type || err.message}). Pulsa Cancelar e inténtalo de nuevo.`);
   });
 }
 
@@ -79,9 +122,10 @@ export function joinOnlineRoom(code) {
   onlineState.connected = false;
   onlineState.remoteTurbo = false;
   onlineState.remoteMoving = false;
+
   callbacks.onConnectingToHost?.(code);
 
-  peer = new Peer();
+  peer = new Peer(PEER_CONFIG);
 
   peer.on("open", () => {
     conn = peer.connect(code, { reliable: true });
@@ -89,7 +133,8 @@ export function joinOnlineRoom(code) {
   });
 
   peer.on("error", (err) => {
-    callbacks.onError?.(`No se pudo entrar a la sala (${err.type || "desconectada"})`);
+    setRoomInURL(null);
+    callbacks.onError?.(`La sala ya no existe o expiró (${err.type || "error"}). Crea una nueva.`);
   });
 }
 
@@ -98,11 +143,12 @@ function setupConnectionEvents() {
 
   conn.on("open", () => {
     onlineState.connected = true;
+    startKeepAlive();
     callbacks.onConnected?.(onlineState.isHost);
   });
 
   conn.on("data", (msg) => {
-    if (!msg || !msg.type) return;
+    if (!msg || !msg.type || msg.type === "ping") return;
     if (msg.type === "turbo") {
       onlineState.remoteTurbo = !!msg.active;
       return;
@@ -115,9 +161,11 @@ function setupConnectionEvents() {
   });
 
   conn.on("close", () => {
+    stopKeepAlive();
     onlineState.connected = false;
     onlineState.remoteTurbo = false;
     onlineState.remoteMoving = false;
+    setRoomInURL(null);
     callbacks.onDisconnected?.();
   });
 }
@@ -129,6 +177,7 @@ export function sendOnlineMessage(data) {
 }
 
 export function disconnectOnline() {
+  stopKeepAlive();
   if (conn) {
     try { conn.close(); } catch (_) {}
     conn = null;
