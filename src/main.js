@@ -626,7 +626,7 @@ function showGameOverModal(result, icon) {
 
   document.getElementById("gameover-icon").textContent = localLost ? "☠️" : icon;
   const titleEl = document.getElementById("gameover-title");
-  titleEl.textContent = localLost ? "¡Perdiste!" : `¡Gana ${winnerLabel}!`;
+  titleEl.textContent = localLost ? "¡Perdiste!" : `¡Ganador: ${winnerLabel}!`;
   titleEl.style.color = result.winner === 1 ? "#0284c7" : "#e11d48";
   document.getElementById("gameover-reason").textContent = reasonText;
   document.getElementById("gameover-modal").classList.remove("hidden");
@@ -897,24 +897,29 @@ function setupControls() {
     }
   });
   document.getElementById("btn-surrender").addEventListener("click", () => {
-    if (isBotTurn()) return;
-    // En online solo puedes rendirte tú (no rendir al rival en su turno)
-    if (onlineState.active && gameState.turn !== onlineState.playerNum) return;
+    if (isBotTurn() || gameState.gameOver) return;
+
+    if (onlineState.active) {
+      const loser = onlineState.playerNum;
+      const winner = loser === 1 ? 2 : 1;
+      const reason = `Jugador ${loser} se ha rendido`;
+      gameState.gameOver = true;
+      gameState.winner = winner;
+      const res = { event: "win", winner, reason };
+
+      sendOnlineMessage({ type: "surrender", winner, reason });
+      updateHUD(reason);
+      playAwwSound();
+      showGameOverModal(res, "☠️");
+      return;
+    }
 
     const res = surrenderGame();
     if (res) {
-      if (onlineState.active) {
-        sendOnlineMessage({ type: "surrender", winner: res.winner, reason: res.reason });
-      }
       updateHUD(res.reason);
-      if (onlineState.active) {
-        playAwwSound();
-        showGameOverModal(res, "☠️");
-      } else {
-        playVictoryFanfare();
-        playApplauseSound();
-        playVictoryAnimation(res);
-      }
+      playVictoryFanfare();
+      playApplauseSound();
+      playVictoryAnimation(res);
     }
   });
 
@@ -1040,21 +1045,16 @@ function setupControls() {
         if (msg.announcement) showWiiAnnouncement(msg.announcement);
         if (msg.result?.event === "win") playVictoryAnimation(msg.result);
         if (msg.result?.event === "early_eight_loss") showGameOverModal(msg.result, "💥");
-        Object.assign(gameState, msg.state);
-        updateHUD(msg.banner);
-        if (msg.announcement) showWiiAnnouncement(msg.announcement);
-        if (msg.result?.event === "win") playVictoryAnimation(msg.result);
-        if (msg.result?.event === "early_eight_loss") showGameOverModal(msg.result, "💥");
       } else if (msg.type === "restart") {
         restartMatch("pvp");
       } else if (msg.type === "surrender") {
-        const res = surrenderGame();
-        if (res) {
-          updateHUD(res.reason);
-          playVictoryFanfare();
-          playApplauseSound();
-          playVictoryAnimation(res);
-        }
+        gameState.gameOver = true;
+        gameState.winner = msg.winner;
+        const res = { event: "win", winner: msg.winner, reason: msg.reason };
+        updateHUD(msg.reason);
+        playVictoryFanfare();
+        playApplauseSound();
+        playVictoryAnimation(res);
       }
     },
     onDisconnected: () => {
@@ -1412,7 +1412,6 @@ function animate(timestamp, frame) {
     if (!onlineState.active || onlineState.isHost) {
       updatePhysics(rawDt);
     }
-    updatePhysics(rawDt);
 
     for (const ballNumber of getCueBallContacts()) {
       registerFirstBallHit(ballNumber);
@@ -1434,6 +1433,27 @@ function animate(timestamp, frame) {
     }
 
     if (areAllBallsStopped()) break;
+  }
+
+  if (onlineState.active && onlineState.isHost && !stopped) {
+    sendOnlineMessage({ type: "moving", active: true });
+    const now = performance.now();
+    if (now - lastBallSyncTime >= 50) {
+      lastBallSyncTime = now;
+      sendOnlineMessage({
+        type: "sync_balls",
+        balls: balls.map((b) => ({
+          x: b.position.x,
+          y: b.position.y,
+          z: b.position.z,
+          qx: b.quaternion.x,
+          qy: b.quaternion.y,
+          qz: b.quaternion.z,
+          qw: b.quaternion.w,
+          pocketed: b.userData.ballInfo.pocketed,
+        })),
+      });
+    }
   }
 
   if (onlineState.active && onlineState.isHost && !stopped) {
