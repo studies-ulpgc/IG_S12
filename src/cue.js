@@ -4,7 +4,7 @@ import { AmmoLib } from "./physics.js";
 import { BALL_RADIUS, balls, cueBall } from "./balls.js";
 import { TABLE_WIDTH, TABLE_DEPTH } from "./table.js";
 import { playCueHitSound } from "./audio.js";
-import { onlineState } from "./online.js";
+import { onlineState, sendOnlineMessage } from "./online.js";
 
 export let aimAngle = 0;
 export let isShooting = false;
@@ -102,7 +102,7 @@ export function updateCue(dt, allBallsStopped, isBraking = false) {
   if (!cueGroup || !cueBall) return;
 
   const remoteInMotion = onlineState.active && !onlineState.isHost && onlineState.remoteMoving;
-  const canAim = allBallsStopped && !remoteInMotion && !cueBall.userData.ballInfo.pocketed;
+  const canAim = allBallsStopped && !cueBall.userData.ballInfo.pocketed;
   cueGroup.visible = canAim || isShooting;
   aimGroup.visible = canAim && !isShooting;
 
@@ -246,6 +246,10 @@ export function releaseShot(customPower = null) {
       const vz = Math.sin(aimAngle) * impulseStrength;
       body.applyCentralImpulse(new AmmoLib.btVector3(vx, 0, vz));
       playCueHitSound(finalPower);
+
+      if (onlineState.active && onlineState.isHost) {
+        sendOnlineMessage({ type: "shot", angle: aimAngle, power: finalPower });
+      }
 
       // Ocultamos el taco al instante tras impactar la bola
       cueMesh.position.x = -(BALL_RADIUS + 0.12);

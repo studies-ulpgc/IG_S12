@@ -748,10 +748,9 @@ function setupControls() {
       e.stopPropagation();
       if (isCharging && canLocalPlayerAct()) {
         touchBrakeActive = false;
+        const pwr = getChargePower();
         if (onlineState.active && !onlineState.isHost) {
-          sendOnlineMessage({ type: "shot", angle: aimAngle, power: getChargePower() });
-          cancelCharge();
-          return;
+          sendOnlineMessage({ type: "shot", angle: aimAngle, power: pwr });
         }
         releaseShot();
       }
@@ -823,10 +822,9 @@ function setupControls() {
   window.addEventListener("keyup", (e) => {
     keysPressed[e.code] = false;
     if (e.code === "Space" && isCharging && canLocalPlayerAct()) {
+      const pwr = getChargePower();
       if (onlineState.active && !onlineState.isHost) {
-        sendOnlineMessage({ type: "shot", angle: aimAngle, power: getChargePower() });
-        cancelCharge();
-        return;
+        sendOnlineMessage({ type: "shot", angle: aimAngle, power: pwr });
       }
       releaseShot();
     }
@@ -1014,9 +1012,9 @@ function setupControls() {
           },
           banner: `Turno: Jugador ${gameState.turn}`,
         });
-      } else if (msg.type === "shot" && onlineState.isHost) {
+      } else if (msg.type === "shot") {
         setRemotePower(0);
-        saveTurnSnapshot();
+        if (onlineState.isHost) saveTurnSnapshot();
         applyRemoteChargeAndShot(msg.angle, msg.power);
       } else if (msg.type === "sync_balls" && !onlineState.isHost) {
         msg.balls.forEach((bData, idx) => {
@@ -1024,23 +1022,34 @@ function setupControls() {
           if (!b) return;
           b.userData.ballInfo.pocketed = bData.pocketed;
           b.visible = !bData.pocketed;
-          b.position.set(bData.x, bData.y, bData.z);
-          if (bData.qx !== undefined) {
-            b.quaternion.set(bData.qx, bData.qy, bData.qz, bData.qw);
+
+          if (msg.final) {
+            // Al parar: posición y rotación 100% idénticas al Host
+            b.position.set(bData.x, bData.y, bData.z);
+            if (bData.qx !== undefined) {
+              b.quaternion.set(bData.qx, bData.qy, bData.qz, bData.qw);
+            }
+            const body = b.userData.physicsBody;
+            const t = new AmmoLib.btTransform();
+            t.setIdentity();
+            t.setOrigin(new AmmoLib.btVector3(bData.x, bData.y, bData.z));
+            if (bData.qx !== undefined) {
+              t.setRotation(new AmmoLib.btQuaternion(bData.qx, bData.qy, bData.qz, bData.qw));
+            }
+            body.setWorldTransform(t);
+            body.setLinearVelocity(new AmmoLib.btVector3(0, 0, 0));
+            body.setAngularVelocity(new AmmoLib.btVector3(0, 0, 0));
+          } else {
+            // En movimiento: corrección suave sin frenar los 60 FPS locales
+            b.position.lerp(new THREE.Vector3(bData.x, bData.y, bData.z), 0.35);
+            if (bData.qx !== undefined) {
+              b.quaternion.slerp(new THREE.Quaternion(bData.qx, bData.qy, bData.qz, bData.qw), 0.35);
+            }
           }
-          const body = b.userData.physicsBody;
-          const t = new AmmoLib.btTransform();
-          t.setIdentity();
-          t.setOrigin(new AmmoLib.btVector3(bData.x, bData.y, bData.z));
-          if (bData.qx !== undefined) {
-            t.setRotation(new AmmoLib.btQuaternion(bData.qx, bData.qy, bData.qz, bData.qw));
-          }
-          body.setWorldTransform(t);
-          body.setLinearVelocity(new AmmoLib.btVector3(0, 0, 0));
-          body.setAngularVelocity(new AmmoLib.btVector3(0, 0, 0));
         });
       } else if (msg.type === "sync_state" && !onlineState.isHost) {
         onlineState.remoteMoving = false;
+        setRemotePower(0);
         Object.assign(gameState, msg.state);
         updateHUD(msg.banner);
         if (msg.announcement) showWiiAnnouncement(msg.announcement);
@@ -1410,17 +1419,17 @@ function animate(timestamp, frame) {
 
   const simSteps = !stopped && isTurbo ? 4 : 1;
   for (let s = 0; s < simSteps; s++) {
-    if (!onlineState.active || onlineState.isHost) {
-      updatePhysics(rawDt);
-    }
+    updatePhysics(rawDt);
 
-    for (const ballNumber of getCueBallContacts()) {
-      registerFirstBallHit(ballNumber);
+    if (!onlineState.active || onlineState.isHost) {
+      for (const ballNumber of getCueBallContacts()) {
+        registerFirstBallHit(ballNumber);
+      }
+      checkPockets();
+      checkOutOfBounds();
     }
 
     checkBallCollisionsAudio();
-    checkPockets();
-    checkOutOfBounds();
 
     if (!isARSession && !areAllBallsStopped() && cameraMode === 1 && cueBall && !cueBall.userData.ballInfo.pocketed) {
       const followPos = new THREE.Vector3(
@@ -1503,6 +1512,7 @@ function animate(timestamp, frame) {
     if (onlineState.active && onlineState.isHost) {
       sendOnlineMessage({
         type: "sync_balls",
+        final: true,
         balls: balls.map((b) => ({
           x: b.position.x,
           y: b.position.y,
