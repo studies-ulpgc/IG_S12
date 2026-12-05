@@ -1016,7 +1016,11 @@ function setupControls() {
           b.visible = !bData.pocketed;
 
           if (msg.final) {
-            // Al parar: posición y rotación 100% idénticas al Host
+            if (b.userData.pocketTweens) {
+              b.userData.pocketTweens.forEach((tw) => tw.stop());
+              b.userData.pocketTweens = null;
+            }
+            b.scale.set(1, 1, 1);
             b.position.set(bData.x, bData.y, bData.z);
             if (bData.qx !== undefined) {
               b.quaternion.set(bData.qx, bData.qy, bData.qz, bData.qw);
@@ -1394,7 +1398,7 @@ function animate(timestamp, frame) {
     ? (gameState.turn === onlineState.playerNum ? localTurbo : onlineState.remoteTurbo)
     : localTurbo;
   const dt = isTurbo ? rawDt * 2.5 : rawDt;
-  const stopped = areAllBallsStopped();
+  const stopped = areAllBallsStopped() && !isShooting;
 
   if (onlineState.active && onlineState.connected && gameState.turn === onlineState.playerNum) {
     sendOnlineMessage({ type: "turbo", active: localTurbo });
@@ -1462,73 +1466,75 @@ function animate(timestamp, frame) {
     wasMoving = false;
     respawnCueBallIfPocketed();
 
-    const result = evaluateTurnEnd(findFreeSpot);
-    if (result) {
-      updateHUD(result.message || result.reason);
+    if (!onlineState.active || onlineState.isHost) {
+      const result = evaluateTurnEnd(findFreeSpot);
+      if (result) {
+        updateHUD(result.message || result.reason);
 
-      if (result.event === "assigned") {
-        const isBot = gameState.mode === "bot" && result.player === 2;
-        const pName = isBot ? "BOT IA" : `JUGADOR ${result.player}`;
-        const isSolid = result.assignedGroup === "solid";
-        showWiiAnnouncement({
-          title: `${pName}: ${isSolid ? "LISAS" : "RAYADAS"}`,
-          sub: isSolid ? "Bolas 1 a 7" : "Bolas 9 a 15",
-          type: isSolid ? "solid" : "stripe",
-          badgeText: isSolid ? "1" : "9",
+        if (result.event === "assigned") {
+          const isBot = gameState.mode === "bot" && result.player === 2;
+          const pName = isBot ? "BOT IA" : `JUGADOR ${result.player}`;
+          const isSolid = result.assignedGroup === "solid";
+          showWiiAnnouncement({
+            title: `${pName}: ${isSolid ? "LISAS" : "RAYADAS"}`,
+            sub: isSolid ? "Bolas 1 a 7" : "Bolas 9 a 15",
+            type: isSolid ? "solid" : "stripe",
+            badgeText: isSolid ? "1" : "9",
+          });
+          playApplauseSound();
+        } else if (result.event === "keep_turn") {
+          playApplauseSound();
+        } else if (result.event === "foul") {
+          showWiiAnnouncement({
+            title: result.foulTitle,
+            sub: result.foulSub,
+            type: "foul",
+          });
+          playAwwSound();
+        } else if (result.event === "switch_turn") {
+          playAwwSound();
+        } else if (result.event === "early_eight_loss") {
+          playEarlyEightAnimation(lastPocketPos, result);
+        } else if (result.event === "win") {
+          playVictoryFanfare();
+          playApplauseSound();
+          playVictoryAnimation(result);
+        }
+      }
+
+      if (onlineState.active && onlineState.isHost) {
+        sendOnlineMessage({
+          type: "sync_balls",
+          final: true,
+          balls: balls.map((b) => ({
+            x: b.position.x,
+            y: b.position.y,
+            z: b.position.z,
+            qx: b.quaternion.x,
+            qy: b.quaternion.y,
+            qz: b.quaternion.z,
+            qw: b.quaternion.w,
+            pocketed: b.userData.ballInfo.pocketed,
+          })),
         });
-        playApplauseSound();
-      } else if (result.event === "keep_turn") {
-        playApplauseSound();
-      } else if (result.event === "foul") {
-        showWiiAnnouncement({
-          title: result.foulTitle,
-          sub: result.foulSub,
-          type: "foul",
+        sendOnlineMessage({
+          type: "sync_state",
+          state: {
+            turn: gameState.turn,
+            groups: gameState.groups,
+            allPocketed: gameState.allPocketed,
+            gameOver: gameState.gameOver,
+            winner: gameState.winner,
+          },
+          banner: result?.message || result?.reason || `Turno: Jugador ${gameState.turn}`,
+          result,
         });
-        playAwwSound();
-      } else if (result.event === "switch_turn") {
-        playAwwSound();
-      } else if (result.event === "early_eight_loss") {
-        playEarlyEightAnimation(lastPocketPos, result);
-      } else if (result.event === "win") {
-        playVictoryFanfare();
-        playApplauseSound();
-        playVictoryAnimation(result);
+        sendOnlineMessage({ type: "moving", active: false });
       }
     }
 
     if (!isARSession && cameraMode === 1 && !gameState.gameOver) {
       setCameraMode(1);
-    }
-
-    if (onlineState.active && onlineState.isHost) {
-      sendOnlineMessage({
-        type: "sync_balls",
-        final: true,
-        balls: balls.map((b) => ({
-          x: b.position.x,
-          y: b.position.y,
-          z: b.position.z,
-          qx: b.quaternion.x,
-          qy: b.quaternion.y,
-          qz: b.quaternion.z,
-          qw: b.quaternion.w,
-          pocketed: b.userData.ballInfo.pocketed,
-        })),
-      });
-      sendOnlineMessage({
-        type: "sync_state",
-        state: {
-          turn: gameState.turn,
-          groups: gameState.groups,
-          allPocketed: gameState.allPocketed,
-          gameOver: gameState.gameOver,
-          winner: gameState.winner,
-        },
-        banner: result?.message || result?.reason || `Turno: Jugador ${gameState.turn}`,
-        result,
-      });
-      sendOnlineMessage({ type: "moving", active: false });
     }
   } else if (!stopped) {
     wasMoving = true;
