@@ -1411,6 +1411,9 @@ function animate(timestamp, frame) {
     touchTurboActive = false;
   }
   const localTurbo = canLocalPlayerAct() && (!!keysPressed["Enter"] || touchTurboActive);
+  const isTurbo = onlineState.active
+    ? (gameState.turn === onlineState.playerNum ? localTurbo : onlineState.remoteTurbo)
+    : localTurbo;
   const dt = isTurbo ? rawDt * 2.5 : rawDt;
   const isClientOnline = onlineState.active && !onlineState.isHost;
   const stopped = isClientOnline
