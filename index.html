@@ -113,6 +113,7 @@
     <!-- Marco visual para la ventana secundaria PiP (Cenital / Bola) -->
     <div id="pip-frame" class="pip-frame hidden">
       <span id="pip-label" class="pip-label">Vista Cenital</span>
+      <button id="btn-pip-rot" class="pip-rot-btn hidden" title="Girar vista cenital">↻</button>
     </div>
 
     <div id="wii-announcement" class="wii-announcement hidden">
@@ -167,12 +168,9 @@
         <button id="btn-touch-brake" class="touch-pill-btn brake-btn hidden" title="Reducir potencia">↓ Frenar</button>
       </div>
 
-      <div class="mobile-aim-pad" id="mobile-aim-pad" title="Arrastra para apuntar">
-        <div class="aim-ring">
-          <span class="aim-arrow left">◀</span>
-          <div id="aim-knob" class="aim-knob"></div>
-          <span class="aim-arrow right">▶</span>
-        </div>
+      <div class="mobile-aim-buttons" id="mobile-aim-pad">
+        <button id="btn-aim-left" class="aim-dir-btn" title="Girar izquierda">◀</button>
+        <button id="btn-aim-right" class="aim-dir-btn" title="Girar derecha">▶</button>
       </div>
 
       <div class="mobile-right-group">
@@ -189,7 +187,6 @@
         <button id="btn-cam-3">3 · Libre 3D</button>
         <!-- Botón de ventana flotante multi-vista (disponible tanto en AR como en PC) -->
         <button id="btn-pip-mode" title="Abrir ventana flotante con Vista Cenital o desde la Bola">PiP: Off</button>
-        <button id="btn-pip-rot" class="hidden" title="Girar vista cenital del recuadro">↻</button>
       </div>
     </div>
 

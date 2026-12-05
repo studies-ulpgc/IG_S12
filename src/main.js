@@ -71,6 +71,7 @@ let cenitalVertical = false;
 let wasMoving = false;
 let keysPressed = {};
 let touchTurboActive = false;
+let touchAimDir = 0;
 let touchBrakeActive = false;
 let isTouchDevice = "ontouchstart" in window || navigator.maxTouchPoints > 0;
 let confettiParticles = [];
@@ -80,6 +81,8 @@ let lastSentAimAngle = null;
 let lastSentAimPower = null;
 let lastSentTurbo = null;
 let lastBallSyncTime = 0;
+let lastAimSendTime = 0;
+let remoteTargetAimAngle = null;
 
 let introOrbitAngle = 0;
 let isPaused = false;
@@ -740,7 +743,24 @@ function setCameraMode(mode) {
 
 function setupControls() {
   // --- Controles táctiles ---
-  const aimPad = document.getElementById("mobile-aim-pad");
+  const bindAimBtn = (id, dir) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!canLocalPlayerAct() || !areAllBallsStopped() || isShooting) return;
+      touchAimDir = dir;
+      btn.setPointerCapture(e.pointerId);
+    });
+    const stopAim = () => {
+      if (touchAimDir === dir) touchAimDir = 0;
+    };
+    btn.addEventListener("pointerup", stopAim);
+    btn.addEventListener("pointercancel", stopAim);
+  };
+  bindAimBtn("btn-aim-left", -1);
+  bindAimBtn("btn-aim-right", 1);
   const aimKnob = document.getElementById("aim-knob");
   let lastTouchX = null;
 
@@ -880,6 +900,7 @@ function setupControls() {
     restartMatch(gameState.mode, gameState.botDifficulty);
   });
   document.getElementById("btn-pause-menu")?.addEventListener("click", () => {
+    if (onlineState.active) disconnectOnline();
     isPaused = false;
     document.getElementById("pause-modal")?.classList.add("hidden");
     startModal?.classList.remove("hidden");
@@ -923,10 +944,17 @@ function setupControls() {
     document.getElementById("help-modal").classList.add("hidden");
   });
 
-  document.getElementById("btn-mode-practice")?.addEventListener("click", () => restartMatch("practice"));
-  document.getElementById("btn-mode-pvp")?.addEventListener("click", () => restartMatch("pvp"));
+  document.getElementById("btn-mode-practice")?.addEventListener("click", () => {
+    disconnectOnline();
+    restartMatch("practice");
+  });
+  document.getElementById("btn-mode-pvp")?.addEventListener("click", () => {
+    disconnectOnline();
+    restartMatch("pvp");
+  });
   document.querySelectorAll(".diff-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
+      disconnectOnline();
       restartMatch("bot", btn.dataset.diff);
     });
   });
@@ -1039,7 +1067,7 @@ function setupControls() {
     },
     onMessage: (msg) => {
       if (msg.type === "aim") {
-        setAimAngle(msg.angle);
+        remoteTargetAimAngle = msg.angle;
         setRemotePower(msg.power || 0);
       } else if (msg.type === "request_sync" && onlineState.isHost) {
         sendOnlineMessage({
@@ -1067,6 +1095,7 @@ function setupControls() {
           banner: `Turno: Jugador ${gameState.turn}`,
         });
       } else if (msg.type === "shot") {
+        remoteTargetAimAngle = null;
         setRemotePower(0);
         if (onlineState.isHost) {
           saveTurnSnapshot();
@@ -1076,6 +1105,34 @@ function setupControls() {
       } else if (msg.type === "sync_balls" && !onlineState.isHost) {
         msg.balls.forEach((bData, idx) => {
           const b = balls[idx];
+          if (!b) return;
+          const wasPocketed = b.userData.ballInfo.pocketed;
+          b.userData.ballInfo.pocketed = bData.pocketed;
+
+          if (!wasPocketed && bData.pocketed) {
+            b.userData.netTargetPos = null;
+            playPocketSound();
+            new TWEEN.Tween(b.scale)
+              .to({ x: 0.2, y: 0.2, z: 0.2 }, 250)
+              .onComplete(() => {
+                b.visible = false;
+                b.scale.set(1, 1, 1);
+              })
+              .start();
+            return;
+          }
+
+          if (bData.pocketed) {
+            b.visible = false;
+            return;
+          }
+
+          b.visible = true;
+          if (b.userData.pocketTweens) {
+            b.userData.pocketTweens.forEach((tw) => tw.stop());
+            b.userData.pocketTweens = null;
+          }
+          b.scale.set(1, 1, 1);
           if (!b) return;
           b.userData.ballInfo.pocketed = bData.pocketed;
           b.visible = !bData.pocketed;
@@ -1141,8 +1198,9 @@ function setupControls() {
       }
     },
     onDisconnected: () => {
-      alert("El otro jugador se ha desconectado de la partida.");
       disconnectOnline();
+      document.getElementById("online-modal")?.classList.add("hidden");
+      document.getElementById("gameover-modal")?.classList.add("hidden");
       document.getElementById("start-modal")?.classList.remove("hidden");
       startIntroMusic();
     },
@@ -1365,8 +1423,14 @@ function renderPipView() {
 
   // Proporción fija 16:10 (o 10:16 si está rotada)
   const aspect = pipMode === 1 && pipRotated ? 10 / 16 : 16 / 10;
-  const pipW = Math.round(isPortrait ? Math.min(winW * 0.32, 135) : Math.min(winW * 0.25, 290));
-  const pipH = Math.round(pipW / aspect);
+  let pipW, pipH;
+  if (isPortrait) {
+    pipW = pipRotated ? 76 : Math.round(Math.min(winW * 0.28, 112));
+    pipH = Math.round(pipW / aspect);
+  } else {
+    pipW = pipRotated ? 145 : Math.round(Math.min(winW * 0.24, 260));
+    pipH = Math.round(pipW / aspect);
+  }
 
   // Debajo de la barra de acciones superior para que no tape ningún botón
   const marginLeft = 10;
@@ -1487,9 +1551,11 @@ function animate(timestamp, frame) {
     }
     if (stopped && !isShooting) {
       const curPow = isCharging ? getChargePower() : 0;
-      if (aimAngle !== lastSentAimAngle || curPow !== lastSentAimPower) {
+      const nowAim = performance.now();
+      if ((aimAngle !== lastSentAimAngle || curPow !== lastSentAimPower) && nowAim - lastAimSendTime >= 25) {
         lastSentAimAngle = aimAngle;
         lastSentAimPower = curPow;
+        lastAimSendTime = nowAim;
         sendOnlineMessage({ type: "aim", angle: aimAngle, power: curPow });
       }
     }
@@ -1497,8 +1563,8 @@ function animate(timestamp, frame) {
 
   if (!isShooting && canLocalPlayerAct()) {
     const turnSpeed = keysPressed["ShiftLeft"] || keysPressed["ShiftRight"] ? 2.4 : 1.1;
-    if (keysPressed["ArrowLeft"]) setAimAngle(aimAngle - turnSpeed * dt);
-    if (keysPressed["ArrowRight"]) setAimAngle(aimAngle + turnSpeed * dt);
+    if (keysPressed["ArrowLeft"] || touchAimDir === -1) setAimAngle(aimAngle - turnSpeed * dt);
+    if (keysPressed["ArrowRight"] || touchAimDir === 1) setAimAngle(aimAngle + turnSpeed * dt);
   }
 
   const simSteps = !stopped && isTurbo ? 4 : 1;
@@ -1678,6 +1744,9 @@ function animate(timestamp, frame) {
   }
 
   TWEEN.update();
+  if (onlineState.active && gameState.turn !== onlineState.playerNum && remoteTargetAimAngle !== null && !isShooting) {
+    setAimAngle(THREE.MathUtils.lerp(aimAngle, remoteTargetAimAngle, 0.45));
+  }
   updateCue(dt, stopped && !gameState.gameOver, !!(keysPressed["ArrowDown"] || touchBrakeActive));
   updateMobileControlsVisibility();
 
