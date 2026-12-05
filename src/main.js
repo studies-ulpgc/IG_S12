@@ -1587,7 +1587,7 @@ function animate(timestamp, frame) {
     }
   } else {
     // Interpolación suave sin ejecutar física duplicada (mantiene 60 FPS en móvil y rotación natural)
-    const alpha = 1 - Math.exp(-28 * rawDt);
+    const alpha = 1 - Math.exp(-55 * rawDt);
     for (const b of balls) {
       if (b.userData.ballInfo.pocketed) continue;
       if (b.userData.netTargetPos) {
@@ -1739,19 +1739,23 @@ function animate(timestamp, frame) {
 
   TWEEN.update();
   if (onlineState.active && gameState.turn !== onlineState.playerNum && !isShooting) {
-    // 1) Aplicamos exactamente la misma velocidad de giro en tiempo real
     if (onlineState.remoteAimDir !== 0) {
       const remoteSpeed = onlineState.remoteAimFast ? 1.85 : 1.1;
       setAimAngle(aimAngle + onlineState.remoteAimDir * remoteSpeed * dt);
     } else if (remoteTargetAimAngle !== null) {
-      // 2) Al soltar el botón, clavamos el ángulo exacto recibido
-      const diff = remoteTargetAimAngle - aimAngle;
+      // Camino más corto (-PI a PI) para evitar giros de 360 grados
+      let diff = (remoteTargetAimAngle - aimAngle) % (Math.PI * 2);
+      if (diff > Math.PI) diff -= Math.PI * 2;
+      if (diff < -Math.PI) diff += Math.PI * 2;
+
       if (Math.abs(diff) < 0.003) {
         setAimAngle(remoteTargetAimAngle);
       } else {
         setAimAngle(aimAngle + diff * (1 - Math.exp(-25 * rawDt)));
       }
     }
+  } else {
+    remoteTargetAimAngle = null;
   }
   updateCue(dt, stopped && !gameState.gameOver, !!(keysPressed["ArrowDown"] || touchBrakeActive));
   updateMobileControlsVisibility();
