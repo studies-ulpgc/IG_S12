@@ -207,6 +207,9 @@ async function init() {
   await initPhysics();
   // Construimos todo dentro de worldGroup para poder escalarlo y moverlo en AR
   buildTable(worldGroup);
+  worldGroup.traverse((child) => {
+    if (child.isMesh) child.receiveShadow = true;
+  });
   spawnBalls(worldGroup);
   initCue(worldGroup);
 
@@ -1031,6 +1034,12 @@ function setupControls() {
           body.setAngularVelocity(new AmmoLib.btVector3(0, 0, 0));
         });
       } else if (msg.type === "sync_state" && !onlineState.isHost) {
+        onlineState.remoteMoving = false;
+        Object.assign(gameState, msg.state);
+        updateHUD(msg.banner);
+        if (msg.announcement) showWiiAnnouncement(msg.announcement);
+        if (msg.result?.event === "win") playVictoryAnimation(msg.result);
+        if (msg.result?.event === "early_eight_loss") showGameOverModal(msg.result, "💥");
         Object.assign(gameState, msg.state);
         updateHUD(msg.banner);
         if (msg.announcement) showWiiAnnouncement(msg.announcement);
@@ -1400,6 +1409,9 @@ function animate(timestamp, frame) {
 
   const simSteps = !stopped && isTurbo ? 4 : 1;
   for (let s = 0; s < simSteps; s++) {
+    if (!onlineState.active || onlineState.isHost) {
+      updatePhysics(rawDt);
+    }
     updatePhysics(rawDt);
 
     for (const ballNumber of getCueBallContacts()) {
@@ -1443,21 +1455,6 @@ function animate(timestamp, frame) {
 
   if (stopped && wasMoving) {
     wasMoving = false;
-    if (onlineState.active && onlineState.isHost) {
-      sendOnlineMessage({
-        type: "sync_balls",
-        balls: balls.map((b) => ({
-          x: b.position.x,
-          y: b.position.y,
-          z: b.position.z,
-          qx: b.quaternion.x,
-          qy: b.quaternion.y,
-          qz: b.quaternion.z,
-          qw: b.quaternion.w,
-          pocketed: b.userData.ballInfo.pocketed,
-        })),
-      });
-    }
     respawnCueBallIfPocketed();
 
     const result = evaluateTurnEnd(findFreeSpot);
@@ -1506,6 +1503,10 @@ function animate(timestamp, frame) {
           x: b.position.x,
           y: b.position.y,
           z: b.position.z,
+          qx: b.quaternion.x,
+          qy: b.quaternion.y,
+          qz: b.quaternion.z,
+          qw: b.quaternion.w,
           pocketed: b.userData.ballInfo.pocketed,
         })),
       });
@@ -1521,6 +1522,7 @@ function animate(timestamp, frame) {
         banner: result?.message || result?.reason || `Turno: Jugador ${gameState.turn}`,
         result,
       });
+      sendOnlineMessage({ type: "moving", active: false });
     }
   } else if (!stopped) {
     wasMoving = true;
