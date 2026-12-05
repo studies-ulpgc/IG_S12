@@ -91,6 +91,8 @@ export function cancelCharge() {
       .easing(TWEEN.Easing.Quadratic.Out)
       .start();
   }
+  onlineState.remoteCharging = false; 
+  onlineState.remoteBraking = false;
 }
 
 function resetAimLineStyle() {
@@ -131,12 +133,16 @@ export function updateCue(dt, allBallsStopped, isBraking = false) {
 
   const activePower = isCharging ? power : remotePower;
 
-  if ((isCharging || remotePower > 0) && !isShooting) {
+  if ((isCharging || remotePower > 0 || onlineState.remoteCharging) && !isShooting) {
     if (isCharging) {
       const rate = isBraking ? -0.95 : 0.85;
       power = THREE.MathUtils.clamp(power + dt * rate, 0.02, 1);
+    } else if (onlineState.remoteCharging) {
+      const rate = onlineState.remoteBraking ? -0.95 : 0.85;
+      remotePower = THREE.MathUtils.clamp(remotePower + dt * rate, 0.02, 1);
     }
-    cueMesh.position.x = -(BALL_RADIUS + 0.12 + activePower * 0.9);
+    const currentActive = isCharging ? power : remotePower;
+    cueMesh.position.x = -(BALL_RADIUS + 0.12 + currentActive * 0.9);
 
     if (activePower < 0.5) {
       dashMat.color.lerpColors(colorGreen, colorYellow, activePower * 2);
@@ -227,6 +233,8 @@ export function releaseShot(customPower = null) {
 
   isCharging = false;
   isShooting = true;
+  onlineState.remoteCharging = false; 
+  onlineState.remoteBraking = false;
   power = 0;
   remotePower = 0;
   resetAimLineStyle();

@@ -81,6 +81,8 @@ let lastSentAimAngle = null;
 let lastSentAimPower = null;
 let lastSentTurbo = null;
 let lastSentAimDir = 0;
+let lastSentCharging = false;
+let lastSentBraking = false;
 let lastSentAimFast = false;
 let lastBallSyncTime = 0;
 let lastAimSendTime = 0;
@@ -1135,6 +1137,9 @@ function setupControls() {
           }
         });
         Object.assign(gameState, msg.state);
+        if (!isARSession && cameraMode === 1 && !gameState.gameOver) {
+          setCameraMode(1);
+        }
         updateHUD(msg.banner);
         if (msg.announcement) showWiiAnnouncement(msg.announcement);
         if (msg.result?.event === "win") playVictoryAnimation(msg.result);
@@ -1507,6 +1512,7 @@ function animate(timestamp, frame) {
       ? (keysPressed["ArrowLeft"] || touchAimDir === -1 ? -1 : keysPressed["ArrowRight"] || touchAimDir === 1 ? 1 : 0)
       : 0;
   const localAimFast = !!(keysPressed["ShiftLeft"] || keysPressed["ShiftRight"] || touchAimDir !== 0);
+  const localBraking = !!(keysPressed["ArrowDown"] || touchBrakeActive);
 
   if (onlineState.active && onlineState.connected && gameState.turn === onlineState.playerNum) {
     if (localTurbo !== lastSentTurbo) {
@@ -1520,6 +1526,17 @@ function animate(timestamp, frame) {
         type: "aim_input",
         dir: localAimDir,
         fast: localAimFast,
+        angle: aimAngle,
+        power: isCharging ? getChargePower() : 0,
+      });
+    }
+    if (isCharging !== lastSentCharging || localBraking !== lastSentBraking) {
+      lastSentCharging = isCharging;
+      lastSentBraking = localBraking;
+      sendOnlineMessage({
+        type: "charge_input",
+        charging: isCharging,
+        braking: localBraking,
         angle: aimAngle,
         power: isCharging ? getChargePower() : 0,
       });
@@ -1579,6 +1596,17 @@ function animate(timestamp, frame) {
       if (b.userData.netTargetQuat) {
         b.quaternion.slerp(b.userData.netTargetQuat, alpha);
       }
+    }
+
+    if (!isARSession && onlineState.remoteMoving && cameraMode === 1 && cueBall && !cueBall.userData.ballInfo.pocketed) {
+      const followPos = new THREE.Vector3(
+        cueBall.position.x - Math.cos(aimAngle) * 4.5,
+        3.4,
+        cueBall.position.z - Math.sin(aimAngle) * 4.5
+      );
+      camera.position.lerp(followPos, 0.08);
+      controls.target.lerp(cueBall.position, 0.15);
+      camera.lookAt(controls.target);
     }
   }
 
